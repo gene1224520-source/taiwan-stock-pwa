@@ -37,7 +37,7 @@ details{margin-top:8px}summary{color:var(--accent);cursor:pointer;padding:6px 0}
 <section id="tab-pre">
   <div class="card"><div class="muted">綜合判讀（只計抓得到且日期正確的項目）</div>
   <div class="big" id="verdict">尚未更新</div><div id="verdictNote" class="muted"></div>
-  <p><button class="action" id="refreshPre">更新盤前資料</button></p>
+  <p><button class="action" id="refreshPre">重新讀取</button></p><div class="muted">按鈕只是重新讀取後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。</div>
   <details><summary>查看說明</summary><p class="muted">四項：美股 Nasdaq/Dow、VIX（&gt;20 波動大）、試撮漲跌家數（08:30–09:00）、台指期夜盤。資料由 GitHub Actions 後台定時抓公開行情寫入 data.json（交易日台北 08:40/09:30/10:30/13:35/15:20，cron 可能延遲）。試撮與台指期夜盤公開來源抓不到，標示「抓不到・不計票」。</p></details></div>
   <div class="grid" id="preCards"></div>
 </section>
@@ -45,15 +45,15 @@ details{margin-top:8px}summary{color:var(--accent);cursor:pointer;padding:6px 0}
 <section id="tab-screen" class="hidden">
   <div class="card"><div class="big" id="screenTitle">選股清單</div>
   <div class="muted" id="screenNote"></div>
-  <p><button class="action" id="refreshQuotes">更新現價</button></p>
-  <details><summary>查看說明</summary><p class="muted">條件：MA5&gt;MA20、成交量佔股本&gt;5%、5日均量&gt;8,000張、股價&gt;50元。支撐/壓力：近20日大量K收盤價取上下最近者，缺席時以近30日多次碰觸價補上。清單為預置 17 檔（標示基準日），現價由後台定時更新寫入 data.json；按更新重新讀取最新 data.json。</p></details></div>
+  <p><button class="action" id="refreshQuotes">重新讀取</button></p><div class="muted">按鈕只是重新讀取後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。</div>
+  <details><summary>查看說明</summary><p class="muted">條件：MA5&gt;MA20、成交量佔股本&gt;5%、5日均量&gt;8,000張、股價&gt;50元。支撐/壓力：近20日大量K收盤價取上下最近者，缺席時以近30日多次碰觸價補上。清單為預置 17 檔（標示基準日），現價由後台定時更新寫入 data.json；按「重新讀取」讀最新 data.json。</p></details></div>
   <div class="card" id="screenList">載入中…</div>
 </section>
 
 <section id="tab-sim" class="hidden">
   <div class="card"><div class="muted">今日模擬損益</div><div class="big" id="simPnl">0 元</div>
   <div id="simSummary" class="muted"></div>
-  <p><button class="action" id="runSim">執行/更新模擬</button>
+  <p><button class="action" id="runSim">重新讀取</button>
   </p>
   <details><summary>查看規則</summary><p class="muted">09:25–10:30 觸支撐做多1張、觸壓力做空1張，每檔每天一筆，09:25前觸碰不算、須回到另一側再觸碰；10:30後不進場只等出場。停利：賺2.5%與碰均價線VWAP取賺較多者；停損：虧2%（無均線停損）；收盤平倉。手續費群益2折（買賣各0.0285%、最低20元），證交稅0.15%。模擬由後台以當日1分鐘K判定寫入 data.json，頁面顯示結果與資料時間；抓不到的檔標示未判定。</p></details></div>
   <div class="card" id="simList">尚未執行</div>
@@ -112,16 +112,16 @@ function render(){
   return `<div class="row"><div><b>${r.name}</b> ${r.code}<br><span class="muted">${
    x.error?'分時資料抓不到，未判定':t?`${t.dir==='long'?'做多':'做空'} ${t.entryTime} @${fmt(t.entry)} → ${t.exitTime} @${fmt(t.exit)}（${t.reason}）`:'未觸發'}</span></div>
    ${t?`<b class="${t.pnl>=0?'up':'down'}">${t.pnl>=0?'+':''}${t.pnl.toLocaleString()}元</b>`:''}</div>`}).join('');
- $('#simHistory').textContent='模擬結果由 GitHub Actions 後台定時重算（交易日台北 08:40/09:30/10:30/13:35/15:20，cron 可能延遲）；按更新重新讀取 data.json。純模擬，不保證實際成交。';
+ $('#simHistory').textContent='模擬結果由 GitHub Actions 後台定時重算（交易日台北 08:40/09:30/10:30/13:35/15:20，cron 可能延遲）；按「重新讀取」讀 data.json。純模擬，不保證實際成交。';
 }
 async function refresh(btn,label){
- const old=btn.textContent;btn.textContent='更新中…';
+ const old=btn.textContent;btn.textContent='讀取中…';
  try{await load()}catch(e){btn.textContent='讀取失敗，再按一次';setTimeout(()=>btn.textContent=label,2000);return}
  btn.textContent=label;
 }
-$('#refreshPre').onclick=e=>refresh(e.target,'更新盤前資料');
-$('#refreshQuotes').onclick=e=>refresh(e.target,'更新現價');
-$('#runSim').onclick=e=>refresh(e.target,'執行/更新模擬');
+$('#refreshPre').onclick=e=>refresh(e.target,'重新讀取');
+$('#refreshQuotes').onclick=e=>refresh(e.target,'重新讀取');
+$('#runSim').onclick=e=>refresh(e.target,'重新讀取');
 load().catch(()=>{$('#verdict').textContent='data.json 載入失敗'});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
