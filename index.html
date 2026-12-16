@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>台股盤前＋模擬室</title>
+<meta name="theme-color" content="#0b3d5c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--text:#17202a;--muted:#66727e;--up:#c0392b;--down:#1e7a46;--accent:#0b6ea8;--border:#dde3e8}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--text)}
+header{background:#0b3d5c;color:#fff;padding:16px}header h1{margin:0;font-size:22px}header p{margin:4px 0 0;opacity:.85;font-size:13px}
+nav{display:flex;gap:8px;padding:10px;position:sticky;top:0;background:var(--bg);z-index:5}
+nav button{flex:1;padding:12px 4px;border:1px solid var(--border);border-radius:12px;background:var(--card);font-size:16px}
+nav button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+main{padding:0 10px 30px;max-width:760px;margin:auto}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin:10px 0}
+.big{font-size:34px;font-weight:800}.muted{color:var(--muted);font-size:13px}.up{color:var(--up)}.down{color:var(--down)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.grid .card{margin:0}
+.row{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--border)}
+.row:last-child{border-bottom:0}button.action{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:15px}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent);border-radius:10px;padding:8px 14px}
+details{margin-top:8px}summary{color:var(--accent);cursor:pointer;padding:6px 0}
+.hidden{display:none}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px 4px;border-bottom:1px solid var(--border);text-align:right}td:first-child,th:first-child{text-align:left}
+</style>
+</head>
+<body>
+<header><h1>台股盤前＋模擬室</h1><p>純模擬、公開行情、無 API Key、不給買賣建議</p></header>
+<nav>
+<button data-tab="pre" class="active">盤前判讀</button>
+<button data-tab="screen">選股清單</button>
+<button data-tab="sim">模擬室</button>
+</nav>
+<main>
+<section id="tab-pre">
+  <div class="card"><div class="muted">綜合判讀（只計抓得到且日期正確的項目）</div>
+  <div class="big" id="verdict">尚未更新</div><div id="verdictNote" class="muted"></div>
+  <p><button class="action" id="refreshPre">更新盤前資料</button></p>
+  <details><summary>查看說明</summary><p class="muted">四項：美股 Nasdaq/Dow、VIX（&gt;20 波動大）、試撮漲跌家數（08:30–09:00）、台指期夜盤。純前端受 CORS 限制，抓不到的項目誠實標示「抓不到・不計票」，不拿舊資料充數。試撮與夜盤在瀏覽器端通常抓不到，需回原空間確認。</p></details></div>
+  <div class="grid" id="preCards"></div>
+</section>
+
+<section id="tab-screen" class="hidden">
+  <div class="card"><div class="big" id="screenTitle">選股清單</div>
+  <div class="muted" id="screenNote"></div>
+  <p><button class="action" id="refreshQuotes">更新現價</button></p>
+  <details><summary>查看說明</summary><p class="muted">條件：MA5&gt;MA20、成交量佔股本&gt;5%、5日均量&gt;8,000張、股價&gt;50元。支撐/壓力：近20日大量K收盤價取上下最近者，缺席時以近30日多次碰觸價補上。純前端全市場掃描受 CORS 與資料量限制，本頁使用 repo 內預置清單（data.json，標示日期）；現價嘗試抓 TWSE MIS，抓不到顯示清單基準價並標示。</p></details></div>
+  <div class="card" id="screenList">載入中…</div>
+</section>
+
+<section id="tab-sim" class="hidden">
+  <div class="card"><div class="muted">今日模擬損益</div><div class="big" id="simPnl">0 元</div>
+  <div id="simSummary" class="muted"></div>
+  <p><button class="action" id="runSim">執行/更新模擬</button>
+  <button class="ghost" id="clearSim">清除紀錄</button></p>
+  <details><summary>查看規則</summary><p class="muted">09:25–10:30 觸支撐做多1張、觸壓力做空1張，每檔每天一筆，09:25前觸碰不算、須回到另一側再觸碰；10:30後不進場只等出場。停利：賺2.5%與碰均價線VWAP取賺較多者；停損：虧2%（無均線停損）；收盤平倉。手續費群益2折（買賣各0.0285%、最低20元），證交稅0.15%。分時資料抓不到時無法判定觸發，會誠實標示，不編造交易。紀錄存本機 localStorage。</p></details></div>
+  <div class="card" id="simList">尚未執行</div>
+  <div class="card"><b>歷史紀錄（本機）</b><div id="simHistory" class="muted"></div></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));
+ ['pre','screen','sim'].forEach(t=>$('#tab-'+t).classList.toggle('hidden',t!==b.dataset.tab));
+});
+async function fetchJSON(url,timeout=12000){
+ const tries=[url,
+  'https://api.allorigins.win/raw?url='+encodeURIComponent(url),
+  'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(url)];
+ let last;
+ for(const u of tries){
+  try{const c=new AbortController();setTimeout(()=>c.abort(),timeout);
+   const r=await fetch(u,{signal:c.signal});if(!r.ok)throw new Error(r.status);
+   return await r.json();}catch(e){last=e}
+ }
+ throw last;
+}
+const fmt=(n,d=2)=>n==null||isNaN(n)?'—':Number(n).toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d});
+let screenData=null;
+
+async function loadScreen(){
+ try{screenData=await (await fetch('data.json')).json()}catch(e){$('#screenList').textContent='清單載入失敗';return}
+ $('#screenTitle').textContent=`選股清單 共 ${screenData.rows.length} 檔`;
+ $('#screenNote').textContent=`清單基準日 ${screenData.screenDate}（預置清單，非即時掃描）`;
+ renderScreen({});
+}
+function renderScreen(quotes){
+ $('#screenList').innerHTML=screenData.rows.map(r=>{
+  const q=quotes[r.code];const price=q?q.price:r.price;
+  const label=q?'現價':'基準價（現價抓不到）';
+  return `<div class="row"><div><b>${r.name}</b> ${r.code}・${r.market}<br>
+  <span class="muted">${label} ${fmt(price)}・量佔股本 ${fmt(r.volRatioPct)}%・5日均量 ${Math.round(r.avgVolLots).toLocaleString()}張</span><br>
+  <span class="up">壓力 ${r.resistance?fmt(r.resistance):'沒有壓力'}</span>　<span style="color:#2563eb">支撐 ${r.support?fmt(r.support):'沒有支撐'}</span></div>
+  <div class="${r.changePct>=0?'up':'down'}">${r.changePct>=0?'+':''}${fmt(r.changePct)}%</div></div>`}).join('');
+}
+$('#refreshQuotes').onclick=async()=>{
+ if(!screenData)return;$('#refreshQuotes').textContent='更新中…';
+ try{
+  const ch=screenData.rows.map(r=>(r.market==='上櫃'?'otc_':'tse_')+r.code+'.tw').join('|');
+  const j=await fetchJSON('https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch='+encodeURIComponent(ch)+'&json=1&delay=0');
+  const q={};(j.msgArray||[]).forEach(m=>{const p=parseFloat(m.z);if(p>0)q[m.c]={price:p}});
+  if(!Object.keys(q).length)throw new Error('no quotes');
+  renderScreen(q);
+ }catch(e){renderScreen({});$('#screenNote').textContent+='｜現價抓取失敗（CORS/來源限制），顯示基準價';}
+ $('#refreshQuotes').textContent='更新現價';
+};
+
+async function yahoo(symbol){
+ const j=await fetchJSON('https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol)+'?range=5d&interval=1d');
+ const r=j.chart.result[0],closes=r.indicators.quote[0].close.filter(x=>x!=null);
+ const ts=r.timestamp[r.timestamp.length-1];
+ return {price:closes[closes.length-1],prev:closes[closes.length-2],
+  pct:(closes[closes.length-1]/closes[closes.length-2]-1)*100,
+  date:new Date(ts*1000).toLocaleDateString('zh-TW')};
+}
+$('#refreshPre').onclick=async()=>{
+ $('#verdict').textContent='更新中…';
+ const items=[
+  {key:'us',label:'美股 Nasdaq',fn:()=>yahoo('^IXIC')},
+  {key:'dow',label:'美股 Dow',fn:()=>yahoo('^DJI')},
+  {key:'vix',label:'VIX',fn:()=>yahoo('^VIX')}];
+ let bull=0,bear=0,notes=[];
+ const cards=[];
+ for(const it of items){
+  try{const d=await it.fn();
+   let tag='';
+   if(it.key==='vix'){tag=d.price>20?'波動大':'波動正常';if(d.price>20)notes.push('VIX高於20')}
+   else if(d.pct>0){bull++;tag='偏多'}else{bear++;tag='偏空'}
+   cards.push(`<div class="card"><div class="muted">${it.label}（${d.date}）</div><div class="big" style="font-size:24px">${fmt(d.price)}</div><div class="${d.pct>=0?'up':'down'}">${d.pct>=0?'+':''}${fmt(d.pct)}%・${tag}</div></div>`);
+  }catch(e){cards.push(`<div class="card"><div class="muted">${it.label}</div><div>抓不到・不計票</div></div>`);notes.push(it.label+'抓不到')}
+ }
+ cards.push(`<div class="card"><div class="muted">試撮漲跌家數</div><div>瀏覽器端抓不到・不計票</div></div>`);
+ cards.push(`<div class="card"><div class="muted">台指期夜盤</div><div>瀏覽器端抓不到・不計票</div></div>`);
+ $('#preCards').innerHTML=cards.join('');
+ $('#verdict').textContent=(bull+bear===0)?'資料不足':bull>bear?'偏開高':bear>bull?'偏開低':'多空分歧';
+ $('#verdictNote').textContent=`偏多 ${bull}：偏空 ${bear}${notes.length?'｜'+notes.join('、'):''}｜更新 ${new Date().toLocaleTimeString('zh-TW')}`;
+};
+
+// --- Simulation ---
+const FEE=0.000285,TAX=0.0015;
+function tradePnl(dir,entry,exit){
+ const gross=(dir==='long'?(exit-entry):(entry-exit))*1000;
+ const fees=Math.max(20,entry*1000*FEE)+Math.max(20,exit*1000*FEE);
+ const tax=exit*1000*TAX;
+ return {pnl:Math.round(gross-fees-tax),fees:Math.round(fees),tax:Math.round(tax)};
+}
+function judge(row,bars){ // bars: [{t:'HH:MM',h,l,c,v}]
+ let armedLong=true,armedShort=true,trade=null;
+ const dayBars=bars.filter(b=>b.t>='09:00'&&b.t<='13:30');
+ let cumPV=0,cumV=0;const vwapAt={};
+ dayBars.forEach(b=>{cumPV+=b.c*b.v;cumV+=b.v;vwapAt[b.t]=cumV?cumPV/cumV:b.c});
+ for(const b of dayBars){
+  if(!trade){
+   if(b.t<'09:25'){ // pre-window touch disarms until price back other side
+     if(row.support&&b.l<=row.support)armedLong=false;
+     if(row.resistance&&b.h>=row.resistance)armedShort=false;
+     continue;}
+   if(b.t>'10:30')break;
+   if(row.support&&!armedLong&&b.l>row.support)armedLong=true;
+   if(row.resistance&&!armedShort&&b.h<row.resistance)armedShort=true;
+   if(row.support&&armedLong&&b.l<=row.support&&b.h>=row.support)
+     trade={dir:'long',entry:row.support,entryTime:b.t};
+   else if(row.resistance&&armedShort&&b.h>=row.resistance&&b.l<=row.resistance)
+     trade={dir:'short',entry:row.resistance,entryTime:b.t};
+   if(!trade)continue;
+  }
+  if(trade&&b.t>trade.entryTime){
+   const e=trade.entry,vw=vwapAt[b.t];
+   const tp=trade.dir==='long'?e*1.025:e*0.975;
+   const sl=trade.dir==='long'?e*0.98:e*1.02;
+   // take-profit: farther of +2.5% and VWAP (on profit side)
+   let exit=null,reason=null;
+   if(trade.dir==='long'){
+     const target=Math.max(tp,vw>e?vw:tp);
+     if(b.h>=target){exit=target;reason=target===tp?'獲利2.5%出場':'碰均價線停利'}
+     else if(b.l<=sl){exit=sl;reason='虧損2%停損'}
+   }else{
+     const target=Math.min(tp,vw<e?vw:tp);
+     if(b.l<=target){exit=target;reason=target===tp?'獲利2.5%出場':'碰均價線停利'}
+     else if(b.h>=sl){exit=sl;reason='虧損2%停損'}
+   }
+   if(exit){Object.assign(trade,{exit,exitTime:b.t,reason,...tradePnl(trade.dir,e,exit)});return trade}
+  }
+ }
+ if(trade&&dayBars.length){
+   const last=dayBars[dayBars.length-1];
+   Object.assign(trade,{exit:last.c,exitTime:last.t,reason:'收盤平倉',...tradePnl(trade.dir,trade.entry,last.c)});
+   return trade;
+ }
+ return null;
+}
+async function intradayBars(code,market){
+ const sym=code+(market==='上櫃'?'.TWO':'.TW');
+ const j=await fetchJSON('https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(sym)+'?range=1d&interval=1m');
+ const r=j.chart.result[0],q=r.indicators.quote[0];
+ return r.timestamp.map((ts,i)=>{
+   const d=new Date(ts*1000);
+   const t=d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Taipei'});
+   return {t,h:q.high[i],l:q.low[i],c:q.close[i],v:q.volume[i]||0};
+ }).filter(b=>b.c!=null&&b.h!=null&&b.l!=null);
+}
+function renderHistory(){
+ const h=JSON.parse(localStorage.getItem('simHistory')||'[]');
+ $('#simHistory').innerHTML=h.length?h.slice(-10).reverse().map(x=>
+  `<div class="row"><span>${x.date}</span><span>觸發${x.traded}筆 勝${x.wins}/敗${x.losses} 勝率${x.winRate==null?'—':x.winRate+'%'}</span><b class="${x.pnl>=0?'up':'down'}">${x.pnl>=0?'+':''}${x.pnl.toLocaleString()}元</b></div>`).join('')
+  :'尚無紀錄';
+}
+$('#runSim').onclick=async()=>{
+ if(!screenData)await loadScreen();
+ $('#simList').textContent='抓分時資料判定中…';
+ const results=[];let failed=0;
+ for(const row of screenData.rows){
+  try{const bars=await intradayBars(row.code,row.market);
+      results.push({row,trade:judge(row,bars)});}
+  catch(e){failed++;results.push({row,trade:null,error:true})}
+ }
+ const trades=results.filter(x=>x.trade);
+ const pnl=trades.reduce((s,x)=>s+x.trade.pnl,0);
+ const wins=trades.filter(x=>x.trade.pnl>0).length,losses=trades.length-wins;
+ const winRate=trades.length?Math.round(wins/trades.length*1000)/10:null;
+ $('#simPnl').innerHTML=`<span class="${pnl>=0?'up':'down'}">${pnl>=0?'+':''}${pnl.toLocaleString()} 元</span>`;
+ $('#simSummary').textContent=`觸發 ${trades.length} 筆・勝 ${wins}/敗 ${losses}・勝率 ${winRate==null?'—':winRate+'%'}${failed?`・${failed} 檔分時資料抓不到未判定`:''}・清單基準日 ${screenData.screenDate}`;
+ $('#simList').innerHTML=results.map(({row,trade,error})=>`<div class="row"><div><b>${row.name}</b> ${row.code}<br><span class="muted">${
+   error?'分時資料抓不到，未判定':trade?`${trade.dir==='long'?'做多':'做空'} ${trade.entryTime} @${fmt(trade.entry)} → ${trade.exitTime} @${fmt(trade.exit)}（${trade.reason}）`:'未觸發'}</span></div>
+   ${trade?`<b class="${trade.pnl>=0?'up':'down'}">${trade.pnl>=0?'+':''}${trade.pnl.toLocaleString()}元</b>`:''}</div>`).join('');
+ const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+ const h=JSON.parse(localStorage.getItem('simHistory')||'[]').filter(x=>x.date!==today);
+ h.push({date:today,traded:trades.length,wins,losses,winRate,pnl});
+ localStorage.setItem('simHistory',JSON.stringify(h));renderHistory();
+};
+$('#clearSim').onclick=()=>{localStorage.removeItem('simHistory');renderHistory()};
+loadScreen();renderHistory();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
