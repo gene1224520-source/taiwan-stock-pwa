@@ -4,30 +4,109 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>台股盤前＋模擬室</title>
-<meta name="theme-color" content="#0b3d5c">
+<meta name="theme-color" content="#eef1f4">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <style>
-:root{--bg:#f4f6f8;--card:#fff;--text:#17202a;--muted:#66727e;--up:#c0392b;--down:#1e7a46;--accent:#0b6ea8;--border:#dde3e8}
-*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--text)}
-header{background:#0b3d5c;color:#fff;padding:16px}header h1{margin:0;font-size:22px}header p{margin:4px 0 0;opacity:.85;font-size:13px}
-nav{display:flex;gap:8px;padding:10px;position:sticky;top:0;background:var(--bg);z-index:5}
-nav button{flex:1;padding:12px 4px;border:1px solid var(--border);border-radius:12px;background:var(--card);font-size:16px}
-nav button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
-main{padding:0 10px 30px;max-width:760px;margin:auto}
-.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin:10px 0}
-.big{font-size:34px;font-weight:800}.muted{color:var(--muted);font-size:13px}.up{color:var(--up)}.down{color:var(--down)}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.grid .card{margin:0}
-.row{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--border)}
-.row:last-child{border-bottom:0}button.action{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:15px}
-button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent);border-radius:10px;padding:8px 14px}
-details{margin-top:8px}summary{color:var(--accent);cursor:pointer;padding:6px 0}
-.hidden{display:none}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px 4px;border-bottom:1px solid var(--border);text-align:right}td:first-child,th:first-child{text-align:left}
+:root{
+ --bg:#eef1f4;--card:#fff;--text:#111827;--muted:#6b7280;--faint:#9aa3ad;
+ --up:#c81e1e;--down:#0f7a4d;--orange:#b45309;--orange-bar:#c2510a;--support:#2563eb;
+ --tile:#f2f5f8;--line:#eef1f4;
+ --shadow:0 2px 10px rgba(15,23,42,.06),0 1px 3px rgba(15,23,42,.04);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;background:var(--bg);color:var(--text);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:auto;padding:18px 14px 36px}
+header{padding:4px 6px 14px}
+header h1{margin:0;font-size:24px;font-weight:800;letter-spacing:.01em}
+header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+nav{display:flex;gap:6px;background:var(--card);border-radius:16px;box-shadow:var(--shadow);padding:6px;position:sticky;top:10px;z-index:5;margin-bottom:14px}
+nav button{flex:1;padding:11px 4px;border:0;border-radius:12px;background:transparent;font-size:16px;font-family:inherit;color:var(--muted);cursor:pointer}
+nav button.active{background:#1f2937;color:#fff;font-weight:700}
+.hidden{display:none}
+.card{background:var(--card);border-radius:18px;box-shadow:var(--shadow);padding:22px;margin:0 0 14px}
+.muted{color:var(--muted)} .small{font-size:13px} .up{color:var(--up)} .down{color:var(--down)} .orange{color:var(--orange)}
+/* 綜合判讀 */
+.verdict-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.verdict-date{color:var(--muted);font-size:15px;font-weight:600}
+.verdict-main{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:6px}
+.verdict-word{font-size:clamp(46px,8vw,72px);font-weight:900;line-height:1.1;letter-spacing:.02em}
+.verdict-word.v-up{color:var(--up)} .verdict-word.v-down{color:var(--down)}
+.verdict-word.v-mix,.verdict-word.v-none{color:var(--orange)}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 14px;font-size:14px;font-weight:700;white-space:nowrap}
+.pill .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+.pill-orange{background:#fdeeda;color:var(--orange)}
+.pill-up{background:#fde8e8;color:var(--up)}
+.pill-down{background:#e3f4ea;color:var(--down)}
+.pill-gray{background:var(--tile);color:var(--muted)}
+.verdict-summary{font-size:17px;line-height:1.55;margin:10px 0 16px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.tile{background:var(--tile);border-radius:14px;padding:14px 8px;text-align:center}
+.tile .t-label{color:var(--muted);font-size:13px;margin-bottom:5px}
+.tile .t-value{font-size:17px;font-weight:800;display:flex;align-items:center;justify-content:center;gap:6px}
+.tile .t-value .dot{width:9px;height:9px;border-radius:50%;background:currentColor;flex:none}
+.card-foot{color:var(--muted);font-size:13px;line-height:1.6;margin-top:14px}
+button.refresh{background:var(--card);color:var(--text);border:1px solid #d7dde3;border-radius:999px;padding:8px 18px;font-size:14px;font-family:inherit;font-weight:600;cursor:pointer;flex:none}
+button.refresh:active{background:var(--tile)}
+details{margin-top:12px}
+summary{display:inline-flex;align-items:center;gap:6px;background:var(--tile);color:var(--muted);border-radius:999px;padding:7px 16px;font-size:14px;font-weight:600;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"▶";font-size:10px}
+details[open] summary::before{content:"▼"}
+details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
+/* 步驟卡 */
+.steps{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.step{margin:0}
+.step-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.step-no{color:var(--muted);font-size:14px;font-weight:700}
+.step h3{margin:3px 0 4px;font-size:24px;font-weight:800}
+.step-sub{color:var(--muted);font-size:14px;margin:0 0 8px}
+.idx-row{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;padding:13px 0}
+.idx-row+.idx-row{border-top:1px solid var(--line)}
+.idx-name{font-size:17px;font-weight:600}
+.idx-date{color:var(--muted);font-size:13px;margin-top:3px}
+.idx-right{text-align:right}
+.idx-price{font-size:30px;font-weight:800;line-height:1.15}
+.idx-pct{font-size:15px;font-weight:700;margin-top:2px}
+.big-num{font-size:56px;font-weight:900;line-height:1.1}
+.vix-row{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;padding:8px 0 4px}
+.vix-right{text-align:right;color:var(--muted);font-size:15px;line-height:1.5}
+.bar-wrap{margin-top:16px}
+.bar{position:relative;height:16px;background:var(--tile);border-radius:999px}
+.bar-fill{height:100%;background:linear-gradient(90deg,#d97706,var(--orange-bar));border-radius:999px;min-width:16px}
+.bar-mark{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--text);left:50%}
+.bar-labels{position:relative;height:20px;color:var(--muted);font-size:13px;margin-top:6px}
+.bar-labels .l0{position:absolute;left:0}
+.bar-labels .l20{position:absolute;left:50%;transform:translateX(-50%);font-weight:700;color:var(--text)}
+.bar-labels .l40{position:absolute;right:0}
+.missing{font-size:34px;font-weight:800;color:var(--faint);padding:14px 0 6px}
+/* 清單與模擬 */
+.summary-label{color:var(--muted);font-size:15px;font-weight:600}
+.summary-big{font-size:clamp(40px,7vw,60px);font-weight:900;line-height:1.15;margin-top:4px}
+.list-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.stock{background:var(--card);border-radius:18px;box-shadow:var(--shadow);padding:18px 20px}
+.stock-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.stock-name{font-size:19px;font-weight:800}
+.stock-code{color:var(--muted);font-size:14px;font-weight:600}
+.stock-price{font-size:26px;font-weight:800;text-align:right;line-height:1.2}
+.stock-pct{font-size:15px;font-weight:700;text-align:right}
+.stock-meta{color:var(--muted);font-size:13px;line-height:1.7;margin-top:8px}
+.sr{display:flex;gap:18px;margin-top:6px;font-size:15px;font-weight:700}
+.sr .res{color:var(--up)} .sr .sup{color:var(--support)}
+.trade-desc{color:var(--muted);font-size:14px;line-height:1.6;margin-top:6px}
+@media(max-width:720px){
+ .steps,.list-grid{grid-template-columns:1fr}
+ .tiles{grid-template-columns:1fr 1fr}
+ .card{padding:18px}
+ .idx-price{font-size:26px}
+ .big-num{font-size:48px}
+}
 </style>
 </head>
 <body>
-<header><h1>台股盤前＋模擬室</h1><p>純模擬、公開行情、無 API Key、不給買賣建議</p></header>
+<div class="wrap">
+<header><h1>台股盤前＋模擬室</h1><p>純模擬・公開行情・無 API Key・不給買賣建議</p></header>
 <nav>
 <button data-tab="pre" class="active">盤前判讀</button>
 <button data-tab="screen">選股清單</button>
@@ -35,31 +114,52 @@ details{margin-top:8px}summary{color:var(--accent);cursor:pointer;padding:6px 0}
 </nav>
 <main>
 <section id="tab-pre">
-  <div class="card"><div class="muted">綜合判讀（只計抓得到且日期正確的項目）</div>
-  <div class="big" id="verdict">尚未更新</div><div id="verdictNote" class="muted"></div>
-  <p><button class="action" id="refreshPre">重新讀取</button></p><div class="muted">按鈕只是重新讀取後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。</div>
-  <details><summary>查看說明</summary><p class="muted">四項：美股 Nasdaq/Dow、VIX（&gt;20 波動大）、試撮漲跌家數（08:30–09:00）、台指期夜盤。資料由 GitHub Actions 後台定時抓公開行情寫入 data.json（交易日台北 08:40/09:30/10:30/13:35/15:20，cron 可能延遲）。台指期夜盤由後台抓期交所 MIS 盤後行情（TX 近月，標日期/時間與來源；只計目標歸屬日，舊資料標已過期不計票）；試撮公開來源抓不到，標示「抓不到・不計票」。</p></details></div>
-  <div class="grid" id="preCards"></div>
+  <div class="card">
+    <div class="verdict-top">
+      <div class="verdict-date" id="verdictDate">盤前綜合判讀</div>
+      <button class="refresh" id="refreshPre">重新讀取</button>
+    </div>
+    <div class="verdict-main">
+      <div class="verdict-word v-none" id="verdict">尚未更新</div>
+      <span class="pill pill-orange" id="verdictPill" style="display:none"></span>
+    </div>
+    <p class="verdict-summary" id="verdictSummary"></p>
+    <div class="tiles" id="verdictTiles"></div>
+    <div class="card-foot" id="verdictFoot"></div>
+    <details><summary>查看說明</summary><p>計票口徑：美股算一票（Nasdaq、Dow 同漲偏多、同跌偏空，一漲一跌為分歧不計票）；VIX 不計票，只標波動（&gt;20 波動大）；試撮漲跌家數有資料才計票，公開來源目前抓不到，標示「抓不到・不計票」；台指期夜盤未過期才計一票，舊資料標「已過期・不計票」。偏多票多＝偏開高、偏空票多＝偏開低、相等＝多空分歧、皆無票＝資料不足。資料由 GitHub Actions 後台定時抓公開行情寫入 data.json（交易日台北 08:40／09:30／10:30／13:35／15:20，cron 可能延遲）；台指期夜盤由後台抓期交所 MIS 盤後行情（TX 近月，標日期／時間與來源）。「重新讀取」只是重讀後台最新一份，不會即時抓行情。</p></details>
+  </div>
+  <div class="steps" id="preSteps"></div>
 </section>
 
 <section id="tab-screen" class="hidden">
-  <div class="card"><div class="big" id="screenTitle">選股清單</div>
-  <div class="muted" id="screenNote"></div>
-  <p><button class="action" id="refreshQuotes">重新讀取</button></p><div class="muted">按鈕只是重新讀取後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。</div>
-  <details><summary>查看說明</summary><p class="muted">條件：MA5&gt;MA20、成交量佔股本&gt;5%、5日均量&gt;8,000張、股價&gt;50元。支撐/壓力：近20日大量K收盤價取上下最近者，缺席時以近30日多次碰觸價補上。清單為預置 17 檔（標示基準日），現價由後台定時更新寫入 data.json；按「重新讀取」讀最新 data.json。</p></details></div>
-  <div class="card" id="screenList">載入中…</div>
+  <div class="card">
+    <div class="verdict-top">
+      <div class="summary-label">選股清單</div>
+      <button class="refresh" id="refreshQuotes">重新讀取</button>
+    </div>
+    <div class="summary-big" id="screenTitle">— 檔</div>
+    <div class="tiles" id="screenTiles" style="margin-top:14px"></div>
+    <div class="card-foot">「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。</div>
+    <details><summary>查看說明</summary><p>條件：MA5&gt;MA20、成交量佔股本&gt;5%、5 日均量&gt;8,000 張、股價&gt;50 元。支撐／壓力：近 20 日大量 K 收盤價取上下最近者，缺席時以近 30 日多次碰觸價補上。清單為預置名單（標示基準日），現價由後台定時更新寫入 data.json；尚無後台現價的檔顯示基準價。</p></details>
+  </div>
+  <div class="list-grid" id="screenList"></div>
 </section>
 
 <section id="tab-sim" class="hidden">
-  <div class="card"><div class="muted">今日模擬損益</div><div class="big" id="simPnl">0 元</div>
-  <div id="simSummary" class="muted"></div>
-  <p><button class="action" id="runSim">重新讀取</button>
-  </p>
-  <details><summary>查看規則</summary><p class="muted">09:25–10:30 觸支撐做多1張、觸壓力做空1張，每檔每天一筆，09:25前觸碰不算、須回到另一側再觸碰；10:30後不進場只等出場。停利：賺2.5%與碰均價線VWAP取賺較多者；停損：虧2%（無均線停損）；收盤平倉。手續費群益2折（買賣各0.0285%、最低20元），證交稅0.15%。模擬由後台以當日1分鐘K判定寫入 data.json，頁面顯示結果與資料時間；抓不到的檔標示未判定。</p></details></div>
-  <div class="card" id="simList">尚未執行</div>
-  <div class="card"><b>說明</b><div id="simHistory" class="muted"></div></div>
+  <div class="card">
+    <div class="verdict-top">
+      <div class="summary-label">今日模擬損益</div>
+      <button class="refresh" id="runSim">重新讀取</button>
+    </div>
+    <div class="summary-big" id="simPnl">— 元</div>
+    <div class="tiles" id="simTiles" style="margin-top:14px"></div>
+    <div class="card-foot" id="simFoot"></div>
+    <details><summary>查看規則</summary><p>09:25–10:30 觸支撐做多 1 張、觸壓力做空 1 張，每檔每天一筆，09:25 前觸碰不算、須回到另一側再觸碰；10:30 後不進場只等出場。停利：賺 2.5% 與碰均價線 VWAP 取賺較多者；停損：虧 2%（無均線停損）；收盤平倉。手續費群益 2 折（買賣各 0.0285%、最低 20 元），證交稅 0.15%。模擬由後台以當日 1 分鐘 K 判定寫入 data.json，頁面顯示結果與資料時間；抓不到的檔標示未判定。「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。純模擬，不保證實際成交。</p></details>
+  </div>
+  <div class="list-grid" id="simList"></div>
 </section>
 </main>
+</div>
 <script>
 const $=s=>document.querySelector(s);
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
@@ -67,63 +167,179 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
  ['pre','screen','sim'].forEach(t=>$('#tab-'+t).classList.toggle('hidden',t!==b.dataset.tab));
 });
 const fmt=(n,d=2)=>n==null||isNaN(n)?'—':Number(n).toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d});
+const signed=(n,d=2)=>(n>=0?'+':'')+fmt(n,d);
+const arrow=p=>p>0?'▲ ':p<0?'▼ ':'';
+const pctCls=p=>p>0?'up':p<0?'down':'muted';
 let D=null;
 async function load(){
  const r=await fetch('data.json?t='+Date.now(),{cache:'no-store'});
  D=await r.json(); render();
 }
-function updatedText(){return D&&D.updatedAt?('資料更新 '+D.updatedAt.replace('T',' ').slice(0,16)):'尚未有後台資料'}
+function updatedText(){return D&&D.updatedAt?D.updatedAt.replace('T',' ').slice(0,16):null}
+function statusMeta(s){ // 回傳 [pill class, 文字色 class]
+ if(s==='偏多')return['pill-up','up'];
+ if(s==='偏空')return['pill-down','down'];
+ if(s==='分歧'||s==='波動大')return['pill-orange','orange'];
+ return['pill-gray','muted'];
+}
+function pillHtml(s,withDot){
+ const[pc]=statusMeta(s);
+ return `<span class="pill ${pc}">${withDot?'<span class="dot"></span>':''}${s}</span>`;
+}
+function tileHtml(label,s){
+ const[,tc]=statusMeta(s);
+ return `<div class="tile"><div class="t-label">${label}</div><div class="t-value ${tc}"><span class="dot"></span>${s}</div></div>`;
+}
 function render(){
- // preopen
- const p=D.preopen||{};let bull=0,bear=0,notes=[],cards=[];
- const item=(label,d,isVix)=>{
-  if(!d){cards.push(`<div class="card"><div class="muted">${label}</div><div>抓不到・不計票</div></div>`);notes.push(label+'抓不到');return}
-  let tag='';
-  if(isVix){tag=d.price>20?'波動大':'波動正常';if(d.price>20)notes.push('VIX高於20')}
-  else if(d.pct>0){bull++;tag='偏多'}else{bear++;tag='偏空'}
-  const extra=d.change!=null?`（${d.change>=0?'+':''}${fmt(d.change,0)}點${d.contract?'・'+d.contract+'契約':''}）`:'';
-  cards.push(`<div class="card"><div class="muted">${label}（${d.date}）</div><div class="big" style="font-size:24px">${fmt(d.price)}</div><div class="${d.pct>=0?'up':'down'}">${d.pct>=0?'+':''}${fmt(d.pct)}%${extra}・${tag}</div></div>`);
- };
- const nightItem=d=>{
-  if(!d){cards.push(`<div class="card"><div class="muted">台指期夜盤</div><div>抓不到・不計票</div></div>`);notes.push('台指期夜盤抓不到');return}
-  const stale=d.stale; let tag=stale?'已過期・不計票':(d.pct>0?'偏多':'偏空');
-  if(!stale){if(d.pct>0)bull++;else bear++}else notes.push('台指期夜盤已過期');
-  const diff=d.diff!=null?`${d.diff>=0?'+':''}${fmt(d.diff,0)}點・`:'';
-  cards.push(`<div class="card"><div class="muted">台指期夜盤（${d.date}${d.time?' '+d.time.slice(0,5):''}）</div><div class="big" style="font-size:24px">${fmt(d.price,0)}</div><div class="${d.pct>=0?'up':'down'}">${diff}${d.pct>=0?'+':''}${fmt(d.pct)}%・${tag}</div><div class="muted">${d.contract||''}${d.source?'・'+d.source:''}</div></div>`);
- };
- item('美股 Nasdaq',p.nasdaq);item('美股 Dow',p.dow);item('VIX',p.vix,true);
- item('試撮漲跌家數',p.trial);nightItem(p.night);
- $('#preCards').innerHTML=cards.join('');
- $('#verdict').textContent=(bull+bear===0)?'資料不足':bull>bear?'偏開高':bear>bull?'偏開低':'多空分歧';
- $('#verdictNote').textContent=`偏多 ${bull}：偏空 ${bear}${notes.length?'｜'+notes.join('、'):''}｜${updatedText()}`;
- // screen
- $('#screenTitle').textContent=`選股清單 共 ${D.rows.length} 檔`;
- $('#screenNote').textContent=`清單基準日 ${D.screenDate}｜${updatedText()}`;
- const q=D.quotes||{};
- $('#screenList').innerHTML=D.rows.map(r=>{
+ const p=D.preopen||{};
+ let bull=0,bear=0;
+ // 美股：一票
+ const us=(p.nasdaq&&p.dow)?((p.nasdaq.pct>0&&p.dow.pct>0)?'偏多':(p.nasdaq.pct<0&&p.dow.pct<0)?'偏空':'分歧'):'資料不足';
+ if(us==='偏多')bull++;else if(us==='偏空')bear++;
+ // VIX：不計票
+ const vixStatus=p.vix?(p.vix.price>20?'波動大':'波動正常'):'抓不到';
+ // 試撮：有資料才計
+ let trialStatus='抓不到・不計票',trialUp=null,trialDown=null;
+ if(p.trial){
+  trialUp=p.trial.up??p.trial.advancers??p.trial.rise??null;
+  trialDown=p.trial.down??p.trial.decliners??p.trial.fall??null;
+  if(trialUp!=null&&trialDown!=null)trialStatus=trialUp>trialDown?'偏多':trialUp<trialDown?'偏空':'分歧';
+  else if(p.trial.pct!=null)trialStatus=p.trial.pct>0?'偏多':p.trial.pct<0?'偏空':'分歧';
+  if(trialStatus==='偏多')bull++;else if(trialStatus==='偏空')bear++;
+ }
+ // 夜盤：未過期才計
+ let nightStatus='抓不到・不計票';
+ if(p.night){
+  if(p.night.stale)nightStatus='已過期・不計票';
+  else{nightStatus=p.night.pct>0?'偏多':p.night.pct<0?'偏空':'平盤・不計票';
+   if(nightStatus==='偏多')bull++;else if(nightStatus==='偏空')bear++;}
+ }
+ // 綜合判讀
+ const verdict=(bull+bear===0)?'資料不足':bull>bear?'偏開高':bear>bull?'偏開低':'多空分歧';
+ const vEl=$('#verdict');vEl.textContent=verdict;
+ vEl.className='verdict-word '+(verdict==='偏開高'?'v-up':verdict==='偏開低'?'v-down':verdict==='多空分歧'?'v-mix':'v-none');
+ const dateStr=(D.updatedAt||D.screenDate||'').slice(0,10);
+ let dateLabel='盤前綜合判讀';
+ if(dateStr){const wd='日一二三四五六'[new Date(dateStr+'T00:00:00').getDay()];
+  dateLabel=`${dateStr}（週${wd}）盤前綜合判讀`;}
+ $('#verdictDate').textContent=dateLabel;
+ const vp=$('#verdictPill');
+ if(p.vix){vp.style.display='';vp.textContent=vixStatus;
+  vp.className='pill '+(vixStatus==='波動大'?'pill-orange':'pill-gray');}
+ else vp.style.display='none';
+ const trialPart=p.trial?`試撮家數${trialStatus}`:'試撮抓不到・不計票';
+ const nightPart=!p.night?'台指期夜盤抓不到・不計票':
+  p.night.stale?'台指期夜盤已過期・不計票':`台指期夜盤${nightStatus}`;
+ const vixPart=p.vix?(p.vix.price>20?'VIX 高於 20，波動大':'VIX 不高於 20，波動正常'):'VIX 抓不到';
+ $('#verdictSummary').textContent=
+  `美股${us}、${trialPart}、${nightPart}（偏多 ${bull}：偏空 ${bear}）；${vixPart}`;
+ $('#verdictTiles').innerHTML=
+  tileHtml('美股',us)+tileHtml('VIX',vixStatus)+
+  tileHtml('試撮',p.trial?trialStatus:'抓不到')+
+  tileHtml('夜盤',!p.night?'抓不到':p.night.stale?'已過期':nightStatus.replace('・不計票',''));
+ const upd=updatedText();
+ $('#verdictFoot').textContent=
+  `${upd?`資料擷取時間：${upd}（台北時間）・`:'尚未有後台資料・'}後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。「重新讀取」只是重讀後台最新一份，不即時抓行情。`;
+ // 步驟卡
+ const idxRow=(name,d)=>d?`<div class="idx-row"><div><div class="idx-name">${name}</div>
+   <div class="idx-date">${d.date} 收盤</div></div>
+   <div class="idx-right"><div class="idx-price">${fmt(d.price)}</div>
+   <div class="idx-pct ${pctCls(d.pct)}">${arrow(d.pct)}${signed(d.pct)}%</div></div></div>`
+  :`<div class="idx-row"><div><div class="idx-name">${name}</div>
+   <div class="idx-date">抓不到・不計票</div></div><div class="idx-price muted">—</div></div>`;
+ const stepHead=(no,title,sub,status)=>`<div class="step-head"><div>
+   <div class="step-no">${no}</div><h3>${title}</h3><p class="step-sub">${sub}</p></div>
+   ${pillHtml(status,true)}</div>`;
+ let steps='';
+ steps+=`<div class="card step">${stepHead('步驟一','美股收盤','那斯達克、道瓊收漲偏開高，收跌偏開低',us)}
+  ${idxRow('那斯達克綜合指數',p.nasdaq)}${idxRow('道瓊工業指數',p.dow)}</div>`;
+ if(p.vix){
+  const w=Math.min(p.vix.price/40*100,100);
+  steps+=`<div class="card step">${stepHead('步驟二','VIX 恐慌指數','超過 20 波動大，低於 20 相對穩定',vixStatus)}
+   <div class="vix-row"><div class="big-num">${fmt(p.vix.price)}</div>
+   <div class="vix-right"><div>${p.vix.date} 收盤</div>
+   <div class="${pctCls(p.vix.pct)}" style="font-weight:700">${signed(p.vix.pct)}%</div></div></div>
+   <div class="bar-wrap"><div class="bar"><div class="bar-fill" style="width:${w}%"></div><div class="bar-mark"></div></div>
+   <div class="bar-labels"><span class="l0">0</span><span class="l20">20 門檻</span><span class="l40">40+</span></div></div></div>`;
+ }else{
+  steps+=`<div class="card step">${stepHead('步驟二','VIX 恐慌指數','超過 20 波動大，低於 20 相對穩定','抓不到')}
+   <div class="missing">抓不到</div><div class="muted small">VIX 資料抓不到，不標波動、不計票。</div></div>`;
+ }
+ if(p.trial&&(trialUp!=null||trialDown!=null)){
+  steps+=`<div class="card step">${stepHead('步驟三','試撮漲跌家數','08:30–09:00 試撮，漲家多偏開高、跌家多偏開低',trialStatus)}
+   <div class="vix-row"><div><div class="big-num up">${trialUp==null?'—':Number(trialUp).toLocaleString()}</div>
+   <div class="muted small">漲家數</div></div>
+   <div style="text-align:right"><div class="big-num down">${trialDown==null?'—':Number(trialDown).toLocaleString()}</div>
+   <div class="muted small">跌家數</div></div></div></div>`;
+ }else if(p.trial&&p.trial.pct!=null){
+  steps+=`<div class="card step">${stepHead('步驟三','試撮漲跌家數','08:30–09:00 試撮，漲家多偏開高、跌家多偏開低',trialStatus)}
+   <div class="big-num ${pctCls(p.trial.pct)}">${signed(p.trial.pct)}%</div></div>`;
+ }else{
+  steps+=`<div class="card step">${stepHead('步驟三','試撮漲跌家數','08:30–09:00 試撮，漲家多偏開高、跌家多偏開低','抓不到・不計票')}
+   <div class="missing">抓不到</div><div class="muted small">公開來源抓不到試撮家數，誠實標示、不計票。</div></div>`;
+ }
+ if(p.night){
+  const n=p.night;
+  const diff=n.diff!=null?`${signed(n.diff,0)}點・`:'';
+  steps+=`<div class="card step">${stepHead('步驟四','台指期夜盤','夜盤收漲偏開高，收跌偏開低；只計目標歸屬日',nightStatus)}
+   <div class="vix-row"><div class="big-num">${fmt(n.price,0)}</div>
+   <div class="vix-right"><div>${n.date}${n.time?' '+n.time.slice(0,5):''}</div>
+   <div class="${pctCls(n.pct)}" style="font-weight:700">${diff}${signed(n.pct)}%</div></div></div>
+   <div class="muted small" style="margin-top:8px">${n.contract||''}${n.source?'・'+n.source:''}${n.stale?'・已過期，不計票':''}</div></div>`;
+ }else{
+  steps+=`<div class="card step">${stepHead('步驟四','台指期夜盤','夜盤收漲偏開高，收跌偏開低；只計目標歸屬日','抓不到・不計票')}
+   <div class="missing">抓不到</div><div class="muted small">台指期夜盤資料抓不到，不計票。</div></div>`;
+ }
+ $('#preSteps').innerHTML=steps;
+ // 選股清單
+ const rows=D.rows||[],q=D.quotes||{};
+ $('#screenTitle').textContent=`${rows.length} 檔`;
+ const quoted=rows.filter(r=>q[r.code]).length;
+ $('#screenTiles').innerHTML=
+  `<div class="tile"><div class="t-label">清單基準日</div><div class="t-value">${D.screenDate||'—'}</div></div>`+
+  `<div class="tile"><div class="t-label">有後台現價</div><div class="t-value">${quoted} / ${rows.length} 檔</div></div>`+
+  `<div class="tile"><div class="t-label">資料更新</div><div class="t-value" style="font-size:15px">${upd||'尚未更新'}</div></div>`+
+  `<div class="tile"><div class="t-label">篩選條件</div><div class="t-value" style="font-size:15px">MA5&gt;MA20 等</div></div>`;
+ $('#screenList').innerHTML=rows.map(r=>{
   const qq=q[r.code];const price=qq?qq.price:r.price;
   const label=qq?`現價（${qq.date} ${qq.time}）`:'基準價（尚無後台現價）';
   const pct=qq?((price/r.price-1)*100):r.changePct;
-  return `<div class="row"><div><b>${r.name}</b> ${r.code}・${r.market}<br>
-  <span class="muted">${label} ${fmt(price)}・量佔股本 ${fmt(r.volRatioPct)}%・5日均量 ${Math.round(r.avgVolLots).toLocaleString()}張</span><br>
-  <span class="up">壓力 ${r.resistance?fmt(r.resistance):'沒有壓力'}</span>　<span style="color:#2563eb">支撐 ${r.support?fmt(r.support):'沒有支撐'}</span></div>
-  <div class="${pct>=0?'up':'down'}">${pct>=0?'+':''}${fmt(pct)}%</div></div>`}).join('');
- // sim
+  return `<div class="stock"><div class="stock-head">
+   <div><span class="stock-name">${r.name}</span> <span class="stock-code">${r.code}・${r.market}</span>
+   <div class="stock-meta">${label}<br>量佔股本 ${fmt(r.volRatioPct)}%・5 日均量 ${Math.round(r.avgVolLots).toLocaleString()} 張</div></div>
+   <div><div class="stock-price">${fmt(price)}</div>
+   <div class="stock-pct ${pctCls(pct)}">${arrow(pct)}${signed(pct)}%</div></div></div>
+   <div class="sr"><span class="res">壓力 ${r.resistance?fmt(r.resistance):'沒有壓力'}</span>
+   <span class="sup">支撐 ${r.support?fmt(r.support):'沒有支撐'}</span></div></div>`}).join('');
+ // 模擬室
  const sim=D.sim;
- if(!sim){$('#simList').textContent='尚無後台模擬結果';return}
+ if(!sim){
+  $('#simPnl').textContent='尚無結果';$('#simTiles').innerHTML='';
+  $('#simFoot').textContent='尚無後台模擬結果。';
+  $('#simList').innerHTML='<div class="stock muted">尚無後台模擬結果</div>';return;
+ }
  const pnl=sim.pnl;
  $('#simPnl').innerHTML=`<span class="${pnl>=0?'up':'down'}">${pnl>=0?'+':''}${pnl.toLocaleString()} 元</span>`;
- $('#simSummary').textContent=`模擬日期 ${sim.date}・觸發 ${sim.traded} 筆・勝 ${sim.wins}/敗 ${sim.losses}・勝率 ${sim.winRate==null?'—':sim.winRate+'%'}${sim.failed?`・${sim.failed} 檔抓不到未判定`:''}｜清單基準日 ${D.screenDate}｜${updatedText()}`;
+ $('#simTiles').innerHTML=
+  `<div class="tile"><div class="t-label">勝 / 敗</div><div class="t-value"><span class="up">${sim.wins} 勝</span>・<span class="down">${sim.losses} 敗</span></div></div>`+
+  `<div class="tile"><div class="t-label">勝率</div><div class="t-value">${sim.winRate==null?'—':sim.winRate+'%'}</div></div>`+
+  `<div class="tile"><div class="t-label">觸發</div><div class="t-value">${sim.traded} 筆</div></div>`+
+  `<div class="tile"><div class="t-label">模擬日期</div><div class="t-value" style="font-size:15px">${sim.date||'—'}</div></div>`;
+ $('#simFoot').textContent=
+  `${sim.failed?`${sim.failed} 檔抓不到未判定・`:''}清單基準日 ${D.screenDate||'—'}${upd?`・資料更新 ${upd}（台北時間）`:''}・後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。「重新讀取」只是重讀後台最新一份。`;
  const byCode={};(sim.rows||[]).forEach(x=>byCode[x.code]=x);
- $('#simList').innerHTML=D.rows.map(r=>{
+ $('#simList').innerHTML=rows.map(r=>{
   const x=byCode[r.code]||{};const t=x.trade;
-  return `<div class="row"><div><b>${r.name}</b> ${r.code}<br><span class="muted">${
-   x.error?'分時資料抓不到，未判定':t?`${t.dir==='long'?'做多':'做空'} ${t.entryTime} @${fmt(t.entry)} → ${t.exitTime} @${fmt(t.exit)}（${t.reason}）`:'未觸發'}</span></div>
-   ${t?`<b class="${t.pnl>=0?'up':'down'}">${t.pnl>=0?'+':''}${t.pnl.toLocaleString()}元</b>`:''}</div>`}).join('');
- $('#simHistory').textContent='模擬結果由 GitHub Actions 後台定時重算（交易日台北 08:40/09:30/10:30/13:35/15:20，cron 可能延遲）；按「重新讀取」讀 data.json。純模擬，不保證實際成交。';
+  const desc=x.error?'分時資料抓不到，未判定':
+   t?`${t.dir==='long'?'做多':'做空'} ${t.entryTime} @${fmt(t.entry)} → ${t.exitTime} @${fmt(t.exit)}（${t.reason}）`:'未觸發';
+  return `<div class="stock"><div class="stock-head">
+   <div><span class="stock-name">${r.name}</span> <span class="stock-code">${r.code}</span>
+   <div class="trade-desc">${desc}</div></div>
+   ${t?`<div class="stock-price ${t.pnl>=0?'up':'down'}">${t.pnl>=0?'+':''}${t.pnl.toLocaleString()}<span style="font-size:14px"> 元</span></div>`:''}
+   </div></div>`}).join('');
 }
 async function refresh(btn,label){
- const old=btn.textContent;btn.textContent='讀取中…';
+ btn.textContent='讀取中…';
  try{await load()}catch(e){btn.textContent='讀取失敗，再按一次';setTimeout(()=>btn.textContent=label,2000);return}
  btn.textContent=label;
 }
