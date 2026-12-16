@@ -85,22 +85,46 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
 .summary-label{color:var(--muted);font-size:15px;font-weight:600}
 .summary-big{font-size:clamp(40px,7vw,60px);font-weight:900;line-height:1.15;margin-top:4px}
 .list-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.stock{background:var(--card);border-radius:18px;box-shadow:var(--shadow);padding:18px 20px}
-.stock-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
-.stock-name{font-size:19px;font-weight:800}
+.stock{background:var(--card);border-radius:18px;box-shadow:var(--shadow);padding:18px 20px;min-width:0}
+.stock-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.stock-name{font-size:20px;font-weight:800}
 .stock-code{color:var(--muted);font-size:14px;font-weight:600}
-.stock-price{font-size:26px;font-weight:800;text-align:right;line-height:1.2}
-.stock-pct{font-size:15px;font-weight:700;text-align:right}
-.stock-meta{color:var(--muted);font-size:13px;line-height:1.7;margin-top:8px}
-.sr{display:flex;gap:18px;margin-top:6px;font-size:15px;font-weight:700}
-.sr .res{color:var(--up)} .sr .sup{color:var(--support)}
+.stock-price{font-size:24px;font-weight:800;text-align:right;line-height:1.2;white-space:nowrap}
+.stock-pct{font-size:16px;font-weight:800;margin-left:10px}
+.stock-meta{color:var(--muted);font-size:14px;line-height:1.7;margin-top:6px;overflow-wrap:anywhere}
+.stock-meta span,.sr-box .nw{white-space:nowrap}
+.sr{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.sr-box{border-radius:12px;padding:12px 14px;font-size:15px;line-height:1.55;min-width:0;overflow-wrap:anywhere}
+.sr-box b{font-size:16px}
+.sr-res{background:#fdecec;color:#7f1d1d}
+.sr-res b{color:var(--up)}
+.sr-sup{background:#e8effd;color:#1e3a5f}
+.sr-sup b{color:var(--support)}
 .trade-desc{color:var(--muted);font-size:14px;line-height:1.6;margin-top:6px}
+/* 盤中趨勢 */
+.trend-light{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:8px}
+.trend-dot{width:22px;height:22px;border-radius:50%;flex:none}
+.trend-word{font-size:clamp(44px,8vw,68px);font-weight:900;line-height:1.1;letter-spacing:.02em}
+.trend-score{font-size:17px;line-height:1.6;margin:10px 0 4px}
+.trend-index{font-size:20px;font-weight:800;margin-top:10px}
+.trend-index .idx-val{font-size:26px}
+.sig-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.sig{background:var(--tile);border-radius:16px;padding:18px;min-width:0}
+.sig-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.sig h3{margin:0;font-size:19px;font-weight:800}
+.sig .pill{font-size:13px;padding:4px 12px}
+.sig-body{font-size:15px;line-height:1.75;margin-top:10px;overflow-wrap:anywhere}
+.sig-note{color:var(--muted);font-size:13px;line-height:1.65;margin-top:8px}
+.ratio-bar{display:flex;height:14px;border-radius:999px;overflow:hidden;margin:12px 0 6px;background:#e5e7eb}
+.ratio-up{background:#d92d20}.ratio-flat{background:#cbd5e1}.ratio-down{background:#12805c}
 @media(max-width:720px){
- .steps,.list-grid{grid-template-columns:1fr}
+ .steps,.list-grid,.sig-grid{grid-template-columns:1fr}
  .tiles{grid-template-columns:1fr 1fr}
  .card{padding:18px}
  .idx-price{font-size:26px}
  .big-num{font-size:48px}
+ nav button{font-size:14px;padding:11px 2px}
+ .stock-price{font-size:21px}
 }
 </style>
 </head>
@@ -109,6 +133,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
 <header><h1>台股盤前＋模擬室</h1><p>純模擬・公開行情・無 API Key・不給買賣建議</p></header>
 <nav>
 <button data-tab="pre" class="active">盤前判讀</button>
+<button data-tab="trend">盤中趨勢</button>
 <button data-tab="screen">選股清單</button>
 <button data-tab="sim">模擬室</button>
 </nav>
@@ -131,6 +156,27 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
   <div class="steps" id="preSteps"></div>
 </section>
 
+<section id="tab-trend" class="hidden">
+  <div class="card">
+    <div class="verdict-top">
+      <div class="summary-label">盤中趨勢</div>
+      <button class="refresh" id="refreshTrend">重新讀取</button>
+    </div>
+    <div class="trend-light">
+      <span class="trend-dot" id="trendDot" style="background:var(--orange)"></span>
+      <span class="trend-word orange" id="trendWord">尚無資料</span>
+      <span class="pill pill-gray" id="trendPill" style="display:none"></span>
+    </div>
+    <p class="trend-score" id="trendScore"></p>
+    <div class="trend-index" id="trendIndex"></div>
+    <div class="card-foot" id="trendFoot"></div>
+    <details><summary>查看五訊號明細</summary>
+      <div class="sig-grid" id="trendSignals"></div>
+      <p>計分：五訊號偏多 +1、偏空 −1、中性或無資料 0。總分 ≥+2 趨勢向上、≤−2 趨勢向下、背離成立且總分 ≥−1 可能反彈、其餘盤整。均價線 VWAP 以每分鐘成交金額加權估算（指數 1 分鐘 K × 證交所累積成交金額增量）；漲跌家數為上市股票；台指期價差抓不到時顯示無資料、不列入計分。這是後台定時快照（交易日 08:40／09:30／10:30／13:35／15:20），不是即時行情；「重新讀取」只是重讀後台最新一份。</p>
+    </details>
+  </div>
+</section>
+
 <section id="tab-screen" class="hidden">
   <div class="card">
     <div class="verdict-top">
@@ -140,7 +186,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
     <div class="summary-big" id="screenTitle">— 檔</div>
     <div class="tiles" id="screenTiles" style="margin-top:14px"></div>
     <div class="card-foot">「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。</div>
-    <details><summary>查看說明</summary><p>條件：MA5&gt;MA20、成交量佔股本&gt;5%、5 日均量&gt;8,000 張、股價&gt;50 元。支撐／壓力：近 20 日大量 K 收盤價取上下最近者，缺席時以近 30 日多次碰觸價補上。清單為預置名單（標示基準日），現價由後台定時更新寫入 data.json；尚無後台現價的檔顯示基準價。</p></details>
+    <details><summary>查看說明</summary><p>條件：MA5&gt;MA20、成交量佔股本&gt;5%、5 日均量&gt;8,000 張、股價&gt;50 元。支撐／壓力：近 20 日成交量前 3 大的大量 K 收盤價，取基準價上下最近者，缺席時以近 30 日多次碰觸價補上；撐壓超出基準價 ±6.5% 就顯示沒有（模擬也不觸發）。距現價 % 以目前顯示價即時計算。清單為預置名單（標示基準日），現價與撐壓由後台定時更新寫入 data.json；尚無後台現價的檔顯示基準價。</p></details>
   </div>
   <div class="list-grid" id="screenList"></div>
 </section>
@@ -164,7 +210,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
 const $=s=>document.querySelector(s);
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));
- ['pre','screen','sim'].forEach(t=>$('#tab-'+t).classList.toggle('hidden',t!==b.dataset.tab));
+ ['pre','trend','screen','sim'].forEach(t=>$('#tab-'+t).classList.toggle('hidden',t!==b.dataset.tab));
 });
 const fmt=(n,d=2)=>n==null||isNaN(n)?'—':Number(n).toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d});
 const signed=(n,d=2)=>(n>=0?'+':'')+fmt(n,d);
@@ -189,6 +235,89 @@ function pillHtml(s,withDot){
 function tileHtml(label,s){
  const[,tc]=statusMeta(s);
  return `<div class="tile"><div class="t-label">${label}</div><div class="t-value ${tc}"><span class="dot"></span>${s}</div></div>`;
+}
+function sigPill(score,badge){
+ const cls=score>0?'pill-up':score<0?'pill-down':'pill-gray';
+ return `<span class="pill ${cls}">${badge}</span>`;
+}
+function renderTrend(upd){
+ const t=D.trend,s=(t&&t.signals)||{};
+ const defs=[
+  ['vwap','指數 vs 均價線 VWAP'],
+  ['breadth','上市漲跌家數比'],
+  ['basis','台指期與現貨價差'],
+  ['volume','量能變化'],
+  ['divergence','背離'],
+ ];
+ const scoreOf=k=>(s[k]&&typeof s[k].score==='number')?s[k].score:0;
+ const total=defs.reduce((a,[k])=>a+scoreOf(k),0);
+ const diverge=!!(s.divergence&&s.divergence.score>0);
+ let light,cls,color;
+ if(!t){light='尚無資料';cls='orange';color='var(--orange)'}
+ else if(total>=2){light='趨勢向上';cls='up';color='var(--up)'}
+ else if(total<=-2){light='趨勢向下';cls='down';color='var(--down)'}
+ else if(diverge&&total>=-1){light='可能反彈';cls='orange';color='var(--orange)'}
+ else{light='盤整';cls='orange';color='var(--orange)'}
+ const w=$('#trendWord');w.textContent=light;w.className='trend-word '+cls;
+ $('#trendDot').style.background=color;
+ const tp=$('#trendPill');
+ if(t&&t.date){tp.style.display='';
+  tp.textContent=`${t.date}${t.time?' '+t.time:''}${t.session?' '+t.session:''}`;}
+ else tp.style.display='none';
+ const names={vwap:'均價線',breadth:'漲跌家數',basis:'期現價差',volume:'量能',divergence:'背離'};
+ const labelOf=k=>!s[k]?'無資料':(s[k].label||(scoreOf(k)>0?'偏多':scoreOf(k)<0?'偏空':'中性'));
+ $('#trendScore').textContent=t?
+  `五訊號計分 ${total>=0?'+':''}${total}（${defs.map(([k])=>names[k]+labelOf(k)).join('、')}）`:
+  '後台尚未寫入盤中趨勢資料。';
+ const idx=t&&t.index;
+ $('#trendIndex').innerHTML=idx?
+  `加權指數 <span class="idx-val ${pctCls(idx.pct)}">${fmt(idx.price)}</span> <span class="${pctCls(idx.pct)}">${signed(idx.pct)}%</span>`:'';
+ $('#trendFoot').textContent=
+  `${t&&t.time?`行情時間 ${t.date||''} ${t.time}・`:''}${upd?`資料更新 ${upd}（台北時間）・`:''}後台定時快照：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲），不是即時行情。「重新讀取」只是重讀後台最新一份。`;
+ const card=(title,badge,score,body,note)=>
+  `<div class="sig"><div class="sig-head"><h3>${title}</h3>${sigPill(score,badge)}</div>
+   <div class="sig-body">${body}</div>${note?`<div class="sig-note">${note}</div>`:''}</div>`;
+ const noData=(title,note)=>card(title,'無資料',0,'無資料，不列入計分。',note);
+ let cards='';
+ // 1 VWAP
+ if(s.vwap){const v=s.vwap;
+  const badge=v.score>0?'均價線上方':v.score<0?'均價線下方':'貼近均價線';
+  cards+=card('1. 指數 vs 均價線 VWAP',badge,v.score,
+   `指數 ${fmt(v.index)}<br>均價線 ${fmt(v.vwap)}<br>差 ${signed(v.diff)} 點（${signed(v.diffPct)}%）`,
+   '均價線以每分鐘成交金額加權估算；±0.05% 內視為貼近、中性。');
+ }else cards+=noData('1. 指數 vs 均價線 VWAP','指數或成交金額抓不到時不計分。');
+ // 2 漲跌家數
+ if(s.breadth){const b=s.breadth;
+  const badge=b.score>0?'上漲家數占優':b.score<0?'下跌家數占優':'漲跌家數接近';
+  const tot=(b.up||0)+(b.down||0)+(b.flat||0);
+  const pu=tot?b.up/tot*100:0,pf=tot?b.flat/tot*100:0,pd=tot?b.down/tot*100:0;
+  cards+=card('2. 上市漲跌家數比',badge,b.score,
+   `上漲 ${b.up}（漲停 ${b.limitUp}）・下跌 ${b.down}（跌停 ${b.limitDown}）・持平 ${b.flat}<br>上漲佔比 ${fmt(b.upRatio,1)}%`+
+   `<div class="ratio-bar"><div class="ratio-up" style="width:${pu}%"></div><div class="ratio-flat" style="width:${pf}%"></div><div class="ratio-down" style="width:${pd}%"></div></div>`,
+   '上漲佔比 ≥55% 偏多、≤45% 偏空，其餘中性。');
+ }else cards+=noData('2. 上市漲跌家數比','漲跌家數抓不到時不計分。');
+ // 3 期現價差
+ if(s.basis){const b=s.basis;
+  const badge=b.score>0?'期貨溢價':b.score<0?'期貨折價':'期現接近';
+  cards+=card('3. 台指期與現貨價差',badge,b.score,
+   `台指期 ${fmt(b.futures,0)}<br>加權指數 ${fmt(b.spot)}<br>價差 ${signed(b.diff,0)} 點（${signed(b.diffPct)}%）`,
+   '價差 ±0.1% 內視為中性。');
+ }else cards+=noData('3. 台指期與現貨價差','台指期行情抓不到或時段不對時不計分。');
+ // 4 量能
+ if(s.volume){const v=s.volume;
+  const badge=v.score>0?'上漲出量':v.score<0?'下跌出量':'量能中性';
+  cards+=card('4. 量能變化',badge,v.score,
+   `最近 15 分鐘 ${fmt(v.recentRateYi,1)} 億元/分<br>前 45 分鐘 ${fmt(v.prevRateYi,1)} 億元/分<br>倍數 ${fmt(v.ratio)} 倍・指數同期 ${signed(v.indexChange15,0)} 點`,
+   '成交金額速率放大且指數同向，才算出量偏多／偏空。');
+ }else cards+=noData('4. 量能變化','成交金額或指數分鐘資料不足時不計分。');
+ // 5 背離
+ if(s.divergence){const v=s.divergence;
+  const badge=v.score>0?'可能反彈':'中性';
+  cards+=card('5. 背離',badge,v.score,
+   v.detail||(v.score>0?'指數破低但量能萎縮，出現可能反彈訊號。':'未出現背離訊號。'),
+   '定義：指數最近 15 分鐘破前 45 分鐘低點，但成交金額速率萎縮（或漲跌家數未惡化），視為可能反彈。');
+ }else cards+=noData('5. 背離','分鐘資料不足時不計分。');
+ $('#trendSignals').innerHTML=cards;
 }
 function render(){
  const p=D.preopen||{};
@@ -291,6 +420,8 @@ function render(){
    <div class="missing">抓不到</div><div class="muted small">台指期夜盤資料抓不到，不計票。</div></div>`;
  }
  $('#preSteps').innerHTML=steps;
+ // 盤中趨勢
+ renderTrend(upd);
  // 選股清單
  const rows=D.rows||[],q=D.quotes||{};
  $('#screenTitle').textContent=`${rows.length} 檔`;
@@ -300,19 +431,46 @@ function render(){
   `<div class="tile"><div class="t-label">有後台現價</div><div class="t-value">${quoted} / ${rows.length} 檔</div></div>`+
   `<div class="tile"><div class="t-label">資料更新</div><div class="t-value" style="font-size:15px">${upd||'尚未更新'}</div></div>`+
   `<div class="tile"><div class="t-label">篩選條件</div><div class="t-value" style="font-size:15px">MA5&gt;MA20 等</div></div>`;
+ const srBox=(kind,level,meta,price,base)=>{
+  // ±6.5% 規則：超出基準價就顯示沒有（後台未重算前也生效）
+  const ok=level!=null&&base>0&&Math.abs(level/base-1)<=0.065;
+  const cls=kind==='res'?'sr-res':'sr-sup';
+  const name=kind==='res'?'壓力':'支撐';
+  if(!ok)return `<div class="sr-box ${cls}"><b>${name}</b> 沒有${name}</div>`;
+  const dist=(level/price-1)*100;
+  let extra='';
+  if(meta&&meta.date){
+   const md=meta.date.slice(5).replace('-','/');
+   if(meta.source==='touch')
+    extra=`・${md} 多次碰觸${meta.touches?` ${meta.touches} 天`:''}`;
+   else if(meta.volLots!=null)
+    extra=`・${md} 大量K ${Math.round(meta.volLots).toLocaleString()} 張`;
+   else extra=`・${md} 大量K`;
+  }
+  return `<div class="sr-box ${cls}"><b>${name} ${fmt(level)}</b> <span class="nw">（距現價 ${signed(dist)}%</span>${extra}）</div>`;
+ };
  $('#screenList').innerHTML=rows.map(r=>{
   const qq=q[r.code];const price=qq?qq.price:r.price;
-  const label=qq?`現價（${qq.date} ${qq.time}）`:'基準價（尚無後台現價）';
-  const pct=qq?((price/r.price-1)*100):r.changePct;
+  const label=qq?`現價（${qq.date.slice(5).replace('-','/')} ${qq.time}）`:'基準價（尚無後台現價）';
+  // 基準日當天顯示當日漲跌幅；之後顯示相對基準價漲跌
+  const pct=(qq&&qq.date!==D.screenDate)?((price/r.price-1)*100):r.changePct;
+  const headSub=r.industry?`${r.code}・${r.industry}（${r.market}）`:`${r.code}・${r.market}`;
+  let meta=`<span>${label}</span>・<span>量佔股本 ${fmt(r.volRatioPct)}%</span>　<span>近5日均量 ${Math.round(r.avgVolLots).toLocaleString()} 張</span>`;
+  if(r.ma5!=null&&r.ma20!=null)meta+=`　<span>5日/20日均線 ${fmt(r.ma5)} / ${fmt(r.ma20)}</span>`;
+  if(r.todayVolLots!=null)meta+=`　<span>今日量 ${Math.round(r.todayVolLots).toLocaleString()} 張</span>`;
   return `<div class="stock"><div class="stock-head">
-   <div><span class="stock-name">${r.name}</span> <span class="stock-code">${r.code}・${r.market}</span>
-   <div class="stock-meta">${label}<br>量佔股本 ${fmt(r.volRatioPct)}%・5 日均量 ${Math.round(r.avgVolLots).toLocaleString()} 張</div></div>
-   <div><div class="stock-price">${fmt(price)}</div>
-   <div class="stock-pct ${pctCls(pct)}">${arrow(pct)}${signed(pct)}%</div></div></div>
-   <div class="sr"><span class="res">壓力 ${r.resistance?fmt(r.resistance):'沒有壓力'}</span>
-   <span class="sup">支撐 ${r.support?fmt(r.support):'沒有支撐'}</span></div></div>`}).join('');
+   <div><span class="stock-name">${r.name}</span> <span class="stock-code">${headSub}</span></div>
+   <div class="stock-price">${fmt(price)}<span class="stock-pct ${pctCls(pct)}">${signed(pct)}%</span></div></div>
+   <div class="stock-meta">${meta}</div>
+   <div class="sr">${srBox('res',r.resistance,r.resistanceMeta,price,r.price)}${srBox('sup',r.support,r.supportMeta,price,r.price)}</div></div>`}).join('');
  // 模擬室
  const sim=D.sim;
+ // 模擬只能用前一天選股：清單基準日 >= 模擬日就不顯示同日回跑結果
+ if(sim&&(sim.status==='not_started'||(D.screenDate&&sim.date&&D.screenDate>=sim.date))){
+  $('#simPnl').textContent='尚未開始';$('#simTiles').innerHTML='';
+  $('#simFoot').textContent=`清單基準日 ${D.screenDate||'—'}・這份名單給下一交易日用，模擬只能用前一天選股操作，不回跑同日。${upd?`資料更新 ${upd}（台北時間）。`:''}`;
+  $('#simList').innerHTML='<div class="stock muted">等下一交易日開盤後才開始模擬</div>';return;
+ }
  if(!sim){
   $('#simPnl').textContent='尚無結果';$('#simTiles').innerHTML='';
   $('#simFoot').textContent='尚無後台模擬結果。';
@@ -344,6 +502,7 @@ async function refresh(btn,label){
  btn.textContent=label;
 }
 $('#refreshPre').onclick=e=>refresh(e.target,'重新讀取');
+$('#refreshTrend').onclick=e=>refresh(e.target,'重新讀取');
 $('#refreshQuotes').onclick=e=>refresh(e.target,'重新讀取');
 $('#runSim').onclick=e=>refresh(e.target,'重新讀取');
 load().catch(()=>{$('#verdict').textContent='data.json 載入失敗'});

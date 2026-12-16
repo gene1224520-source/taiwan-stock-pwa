@@ -6,6 +6,15 @@
 fallback 期交所「期貨每日交易行情查詢」盤後報表與 OpenAPI DailyMarketReportFut 盤後列。
 夜盤日期驗證：只計目標歸屬日（15:00後=今天、其餘=昨天，週末推回週五），
 其他日期標 stale 已過期不計票。抓不到寫 null，不編數字。
+
+選股 rows：每檔抓 Yahoo 日K重算 MA5/MA20、今日量與支撐/壓力
+（近20日成交量前3大大量K收盤價取上下最近者，缺席時近30日多次碰觸價補上；
+撐壓超出最新收盤 ±6.5% 設 null），產業別抓證交所/櫃買 OpenAPI 基本資料。
+清單成員與基準價/screenDate 不動；抓不到日K的檔保留舊值。
+
+盤中趨勢 trend：Yahoo ^TWII 1分鐘K＋證交所 MI_5MINS 累積成交金額估算
+均價線VWAP與量能速率、MI_INDEX 上市漲跌家數、期交所 MIS 台指期價差；
+訊號抓不到寫 null 不計分。這是定時快照，不是即時行情。
 """
 import http.client, http.cookiejar, json, os, re, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta, date
@@ -118,15 +127,15 @@ def _num(v):
         return None
 
 
-def night_mis(now):
-    """期交所 MIS 盤後行情，TX 近月。520 很常見，重試 8 次。"""
-    payload = {"MarketType": "1", "SymbolType": "F", "KindID": "1", "CID": "TXF",
+def taifex_mis(market_type, retries=8):
+    """期交所 MIS 行情，TX 近月。market_type 0=日盤、1=盤後。520 很常見，需重試。"""
+    payload = {"MarketType": market_type, "SymbolType": "F", "KindID": "1", "CID": "TXF",
                "ExpireMonth": "", "RowSize": "全部", "PageNo": "",
                "SortColumn": "", "AscDesc": "A"}
     last_err = None
     opener = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-    for i in range(8):
+    for i in range(retries):
         req = urllib.request.Request(
             "https://mis.taifex.com.tw/futures/api/getQuoteList",
             data=json.dumps(payload).encode(),
@@ -148,7 +157,7 @@ def night_mis(now):
             break
         except Exception as e:
             last_err = e
-            if i < 7:
+            if i < retries - 1:
                 time.sleep(6)
     else:
         raise RuntimeError(f"MIS failed after retries: {last_err}")
@@ -168,8 +177,14 @@ def night_mis(now):
             "pct": _num(q.get("CDiffRate")), "ref": _num(q.get("CRefPrice")),
             "date": qdate.isoformat(),
             "time": f"{t[:2]}:{t[2:4]}:{t[4:6]}" if t.strip("0") else None,
-            "contract": q.get("DispCName"), "source": "期交所MIS夜盤",
-            "stale": qdate != expected_night_date(now)}
+            "contract": q.get("DispCName")}
+
+
+def night_mis(now):
+    r = taifex_mis("1", retries=8)
+    r["source"] = "期交所MIS夜盤"
+    r["stale"] = r["date"] != expected_night_date(now).isoformat()
+    return r
 
 
 def night_openapi(now):
@@ -226,6 +241,334 @@ def night(now):
     return night_openapi(now)
 
 
+# ---------- 選股 rows 撐壓/均線/產業別 ----------
+INDUSTRY_NAMES = {  # 證交所/櫃買產業別代碼表（官方分類碼）
+    "01": "水泥工業", "02": "食品工業", "03": "塑膠工業", "04": "紡織纖維",
+    "05": "電機機械", "06": "電器電纜", "08": "玻璃陶瓷", "09": "造紙工業",
+    "10": "鋼鐵工業", "11": "橡膠工業", "12": "汽車工業", "14": "建材營造",
+    "15": "航運業", "16": "觀光餐旅", "17": "金融保險", "18": "貿易百貨",
+    "19": "綜合", "20": "其他", "21": "化學工業", "22": "生技醫療",
+    "23": "油電燃氣", "24": "半導體業", "25": "電腦及週邊設備業",
+    "26": "光電業", "27": "通信網路業", "28": "電子零組件業",
+    "29": "電子通路業", "30": "資訊服務業", "31": "其他電子業",
+    "32": "文化創意業", "33": "農業科技業", "34": "電子商務",
+    "35": "綠能環保", "36": "數位雲端", "37": "運動休閒", "38": "居家生活",
+    "80": "管理股票", "91": "存託憑證",
+}
+
+
+def daily_bars(code, market):
+    sym = code + (".TWO" if market == "上櫃" else ".TW")
+    r = yahoo(sym, "3mo", "1d")
+    q = r["indicators"]["quote"][0]
+    out = []
+    for i, ts in enumerate(r["timestamp"]):
+        if q["close"][i] is None or q["high"][i] is None or q["low"][i] is None:
+            continue
+        out.append({"date": datetime.fromtimestamp(ts, TPE).strftime("%Y-%m-%d"),
+                    "h": round(q["high"][i], 2), "l": round(q["low"][i], 2),
+                    "c": round(q["close"][i], 2), "v": q["volume"][i] or 0})
+    return out
+
+
+def compute_sr(bars):
+    """以最新收盤為基準重算撐壓/MA/今日量。
+
+    大量K＝近20日（含最新日）成交量前3大日K，收盤價取基準上下最近者；
+    缺席時近30日高低價位多次碰觸補上（1%內碰觸天數>=2，
+    分數＝碰觸天數－距離%／5，取最高分）。
+    撐壓超出基準 ±6.5% 設 null（不顯示、不觸發）。
+    """
+    anchor = bars[-1]["c"]
+    closes = [b["c"] for b in bars]
+    out = {"ma5": round(sum(closes[-5:]) / 5, 2),
+           "ma20": round(sum(closes[-20:]) / 20, 2),
+           "todayVolLots": round(bars[-1]["v"] / 1000)}
+    cand = sorted(bars[-20:], key=lambda b: -b["v"])[:3]
+    levels = {}
+    for side, pool in (("resistance", [b for b in cand
+                                       if anchor < b["c"] <= anchor * 1.065]),
+                       ("support", [b for b in cand
+                                    if anchor * 0.935 <= b["c"] < anchor])):
+        if pool:
+            b = (min if side == "resistance" else max)(pool, key=lambda x: x["c"])
+            levels[side] = (b["c"], {"date": b["date"],
+                                     "volLots": round(b["v"] / 1000),
+                                     "source": "volume"})
+    if len(levels) < 2:  # 多次碰觸補缺席側
+        w = bars[-30:]
+        prices = sorted({b["h"] for b in w} | {b["l"] for b in w})
+
+        def touch_days(level):
+            return [b for b in w
+                    if abs(b["h"] - level) / level <= 0.01
+                    or abs(b["l"] - level) / level <= 0.01]
+
+        for side in ("resistance", "support"):
+            if side in levels:
+                continue
+            best = None
+            for lv in prices:
+                if side == "resistance" and not (anchor < lv <= anchor * 1.065):
+                    continue
+                if side == "support" and not (anchor * 0.935 <= lv < anchor):
+                    continue
+                days = touch_days(lv)
+                if len(days) < 2:
+                    continue
+                score = len(days) - abs(lv / anchor - 1) * 20
+                key = (score, -abs(lv - anchor))
+                if best is None or key > best[0]:
+                    best = (key, lv, days)
+            if best:
+                _, lv, days = best
+                levels[side] = (lv, {"date": days[-1]["date"],
+                                     "volLots": round(days[-1]["v"] / 1000),
+                                     "source": "touch", "touches": len(days)})
+    for side in ("resistance", "support"):
+        lv, meta = levels.get(side, (None, None))
+        if lv is not None and abs(lv / anchor - 1) > 0.065:
+            lv, meta = None, None
+        out[side] = round(lv, 2) if lv is not None else None
+        out[side + "Meta"] = meta
+    return out
+
+
+def industry_map():
+    """證交所/櫃買 OpenAPI 上市櫃公司基本資料：代號→產業別名稱。"""
+    out = {}
+    sources = [
+        ("https://openapi.twse.com.tw/v1/opendata/t187ap03_L", "公司代號", "產業別"),
+        ("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O",
+         "SecuritiesCompanyCode", "SecuritiesIndustryCode"),
+    ]
+    for url, code_key, ind_key in sources:
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "Mozilla/5.0",
+                              "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                rows = json.load(r)
+            for x in rows:
+                name = INDUSTRY_NAMES.get(str(x.get(ind_key, "")).strip())
+                if name:
+                    out[str(x.get(code_key, "")).strip()] = name
+        except Exception as e:
+            print(f"industry source failed {url}: {e}", file=sys.stderr)
+    return out
+
+
+def enrich_rows(data):
+    """重算每檔撐壓/MA/今日量/產業別；抓不到保留舊值，不換名單、不動基準價。"""
+    industries = industry_map()
+    ok = 0
+    for row in data["rows"]:
+        if industries.get(row["code"]):
+            row["industry"] = industries[row["code"]]
+        try:
+            bars = daily_bars(row["code"], row["market"])
+            # 撐壓只能用清單基準日（含）以前的日K，不得用模擬日當天資料
+            sd = data.get("screenDate")
+            if sd:
+                bars = [b for b in bars if b["date"] <= sd]
+            if len(bars) < 20:
+                raise ValueError(f"only {len(bars)} daily bars")
+            row.update(compute_sr(bars))
+            ok += 1
+        except Exception as e:
+            print(f"{row['code']} daily/SR failed, keep old: {e}",
+                  file=sys.stderr)
+    print(f"rows enriched: {ok}/{len(data['rows'])}; "
+          f"industry: {sum(1 for r in data['rows'] if r.get('industry'))}")
+    return ok
+
+
+# ---------- 盤中趨勢 ----------
+def twii_bars():
+    r = yahoo("^TWII", "1d", "1m")
+    q = r["indicators"]["quote"][0]
+    out, day = [], None
+    for i, ts in enumerate(r["timestamp"]):
+        if q["close"][i] is None:
+            continue
+        d = datetime.fromtimestamp(ts, TPE)
+        day = d.strftime("%Y-%m-%d")
+        out.append({"t": d.strftime("%H:%M"), "c": q["close"][i],
+                    "h": q["high"][i], "l": q["low"][i]})
+    prev = r["meta"].get("chartPreviousClose") or r["meta"].get("previousClose")
+    return day, prev, [b for b in out if "09:00" <= b["t"] <= "13:30"]
+
+
+def mi_amounts(day):
+    """證交所每5秒委託成交統計：分鐘→累積成交金額（百萬元）。"""
+    url = ("https://www.twse.com.tw/exchangeReport/MI_5MINS?response=json&date="
+           + day.replace("-", ""))
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        d = json.load(r)
+    out = {}
+    for row in d.get("data") or []:
+        v = _num(row[7])
+        if v is not None:
+            out[row[0][:5]] = v
+    return out
+
+
+def breadth(day):
+    """證交所大盤統計：上市股票上漲/下跌/持平與漲跌停家數。"""
+    url = ("https://www.twse.com.tw/exchangeReport/MI_INDEX?response=json&type=MS&date="
+           + day.replace("-", ""))
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        d = json.load(r)
+    for table in d.get("tables") or []:
+        if "漲跌證券數" not in (table.get("title") or ""):
+            continue
+        vals = {}
+        for row in table.get("data") or []:
+            m = re.match(r"([\d,]+)(?:\(([\d,]+)\))?", str(row[2]))
+            if m:
+                vals[row[0]] = (int(m.group(1).replace(",", "")),
+                                int((m.group(2) or "0").replace(",", "")))
+        up = vals.get("上漲(漲停)"); down = vals.get("下跌(跌停)")
+        flat = vals.get("持平")
+        if up and down and flat:
+            total = up[0] + down[0] + flat[0]
+            ratio = round(up[0] / total * 100, 1) if total else None
+            score = 1 if ratio >= 55 else -1 if ratio <= 45 else 0
+            return {"score": score,
+                    "label": "偏多" if score > 0 else "偏空" if score < 0 else "中性",
+                    "up": up[0], "limitUp": up[1], "down": down[0],
+                    "limitDown": down[1], "flat": flat[0], "upRatio": ratio}
+    return None
+
+
+def _cum_at(amounts, hhmm):
+    keys = [k for k in amounts if k <= hhmm]
+    return amounts[max(keys)] if keys else None
+
+
+def _shift_min(hhmm, delta):
+    h, m = map(int, hhmm.split(":"))
+    t = h * 60 + m + delta
+    return f"{t // 60:02d}:{t % 60:02d}"
+
+
+def compute_trend(now):
+    """五訊號盤中趨勢快照；任一訊號抓不到寫 null 不計分，不編造。"""
+    signals = {"vwap": None, "breadth": None, "basis": None,
+               "volume": None, "divergence": None}
+    day = prev = None; bars = []
+    try:
+        day, prev, bars = twii_bars()
+    except Exception as e:
+        print(f"trend TWII failed: {e}", file=sys.stderr)
+    if not bars:
+        return None
+    last = bars[-1]
+    index = {"price": round(last["c"], 2),
+             "pct": round((last["c"] / prev - 1) * 100, 2) if prev else None}
+    amounts = {}
+    try:
+        amounts = mi_amounts(day)
+    except Exception as e:
+        print(f"trend MI_5MINS failed: {e}", file=sys.stderr)
+    # 1) VWAP：每分鐘成交金額增量加權
+    if amounts:
+        pv = tot = 0.0; prev_amt = 0.0
+        for b in bars:
+            a = _cum_at(amounts, b["t"])
+            if a is None:
+                continue
+            inc = max(a - prev_amt, 0.0); prev_amt = a
+            pv += b["c"] * inc; tot += inc
+        if tot > 0:
+            vwap = pv / tot
+            diff_pct = (last["c"] / vwap - 1) * 100
+            score = 1 if diff_pct > 0.05 else -1 if diff_pct < -0.05 else 0
+            signals["vwap"] = {
+                "score": score,
+                "label": "偏多" if score > 0 else "偏空" if score < 0 else "中性",
+                "index": round(last["c"], 2), "vwap": round(vwap, 2),
+                "diff": round(last["c"] - vwap, 2),
+                "diffPct": round(diff_pct, 2)}
+    # 2) 漲跌家數
+    try:
+        signals["breadth"] = breadth(day)
+    except Exception as e:
+        print(f"trend breadth failed: {e}", file=sys.stderr)
+    # 3) 期現價差（日盤/夜盤依時段，抓不到 null）
+    hhmm = now.strftime("%H:%M")
+    market_type = ("0" if "08:45" <= hhmm <= "13:45"
+                   else "1" if hhmm >= "15:00" or hhmm < "05:00" else None)
+    if market_type:
+        try:
+            fut = taifex_mis(market_type, retries=4)
+            ok_date = (fut["date"] == day if market_type == "0"
+                       else fut["date"] == expected_night_date(now).isoformat())
+            if fut.get("price") and ok_date:
+                diff = fut["price"] - last["c"]
+                diff_pct = diff / last["c"] * 100
+                score = 1 if diff_pct > 0.1 else -1 if diff_pct < -0.1 else 0
+                signals["basis"] = {
+                    "score": score,
+                    "label": "偏多" if score > 0 else "偏空" if score < 0 else "中性",
+                    "futures": fut["price"], "spot": round(last["c"], 2),
+                    "diff": round(diff, 2), "diffPct": round(diff_pct, 2),
+                    "contract": fut.get("contract"), "time": fut.get("time")}
+        except Exception as e:
+            print(f"trend basis failed: {e}", file=sys.stderr)
+    # 4) 量能：最近15分鐘 vs 前45分鐘成交金額速率
+    if amounts:
+        t0, t15, t60 = last["t"], _shift_min(last["t"], -15), _shift_min(last["t"], -60)
+        a0, a15 = _cum_at(amounts, t0), _cum_at(amounts, t15)
+        # 前45分鐘窗跨開盤時（09:30快照）以09:00起算，分母用實際分鐘數
+        prev_start = max(t60, "09:00")
+        a60 = 0.0 if t60 < "09:00" else _cum_at(amounts, t60)
+        prev_min = ((int(t15[:2]) * 60 + int(t15[3:]))
+                    - (int(prev_start[:2]) * 60 + int(prev_start[3:])))
+        bar15 = [b for b in bars if b["t"] <= t15]
+        if None not in (a0, a15, a60) and a15 > a60 and prev_min > 0 and bar15:
+            recent = (a0 - a15) / 100 / 15      # 億元/分
+            prev_rate = (a15 - a60) / 100 / prev_min
+            ratio = recent / prev_rate if prev_rate else None
+            chg15 = last["c"] - bar15[-1]["c"]
+            if ratio is not None:
+                score = (1 if ratio >= 1.15 and chg15 > 0
+                         else -1 if ratio >= 1.15 and chg15 < 0 else 0)
+                signals["volume"] = {
+                    "score": score,
+                    "label": "偏多" if score > 0 else "偏空" if score < 0 else "中性",
+                    "recentRateYi": round(recent, 1),
+                    "prevRateYi": round(prev_rate, 1),
+                    "ratio": round(ratio, 2),
+                    "indexChange15": round(chg15, 2)}
+    # 5) 背離：最近15根破前45根低點但量能萎縮
+    if signals["volume"] and len(bars) >= 60:
+        recent_low = min(b["l"] for b in bars[-15:] if b["l"] is not None)
+        prev_low = min(b["l"] for b in bars[-60:-15] if b["l"] is not None)
+        shrink = signals["volume"]["ratio"] < 1
+        hit = recent_low < prev_low and shrink
+        signals["divergence"] = {
+            "score": 1 if hit else 0,
+            "label": "可能反彈" if hit else "中性",
+            "detail": (f"指數最近15分鐘低點 {recent_low:,.2f} 破前45分鐘低點 "
+                       f"{prev_low:,.2f}，但量能倍數 "
+                       f"{signals['volume']['ratio']} 倍萎縮，可能反彈。"
+                       if hit else
+                       f"最近15分鐘低點 {recent_low:,.2f}、前45分鐘低點 "
+                       f"{prev_low:,.2f}，未出現破低量縮背離。")}
+    total = sum(s["score"] for s in signals.values() if s)
+    light = ("趨勢向上" if total >= 2 else "趨勢向下" if total <= -2
+             else "可能反彈" if signals["divergence"]
+             and signals["divergence"]["score"] > 0 and total >= -1
+             else "盤整")
+    return {"date": day, "time": last["t"],
+            "session": "收盤" if last["t"] >= "13:30" else "盤中",
+            "index": index, "signals": signals,
+            "score": total, "light": light}
+
+
 def pnl(direction, entry, exit_):
     gross = (exit_ - entry if direction == "long" else entry - exit_) * 1000
     fees = max(20, entry * 1000 * FEE) + max(20, exit_ * 1000 * FEE)
@@ -243,6 +586,12 @@ def judge(row, bars):
         cum_pv += b["c"] * b["v"]; cum_v += b["v"]
         vwap[b["t"]] = cum_pv / cum_v if cum_v else b["c"]
     sup, res = row.get("support"), row.get("resistance")
+    base = row.get("price")  # ±6.5% 規則：超出基準價的撐壓不觸發
+    if base:
+        if sup and abs(sup / base - 1) > 0.065:
+            sup = None
+        if res and abs(res / base - 1) > 0.065:
+            res = None
     for b in bars:
         if not trade:
             if b["t"] < "09:25":
@@ -306,34 +655,64 @@ def main():
         preopen["night"] = None
         print(f"preopen night failed: {e}", file=sys.stderr)
     preopen["trial"] = None   # 試撮家數公開來源抓不到，誠實標示
+    enrich_rows(data)  # 先重算撐壓/MA/今日量/產業別，模擬用新撐壓判定
     quotes, sim_rows, sim_day, failed = {}, [], None, 0
+    bars_by_code = {}
     for row in data["rows"]:
         try:
             day, bars = bars_1m(row["code"], row["market"])
             if not bars:
                 raise ValueError("no bars")
-            sim_day = day
+            sim_day = max(sim_day or day, day)
             quotes[row["code"]] = {"price": bars[-1]["c"], "time": bars[-1]["t"], "date": day}
-            sim_rows.append({"code": row["code"], "trade": judge(row, bars)})
+            bars_by_code[row["code"]] = (day, bars)
         except Exception as e:
             failed += 1
-            sim_rows.append({"code": row["code"], "trade": None, "error": True})
+            bars_by_code[row["code"]] = (None, None)
             print(f"{row['code']} failed: {e}", file=sys.stderr)
+    # 模擬只能用前一交易日收盤算出的清單：screenDate 必須 < 模擬日，
+    # 同日清單不得回跑同日（那是給下一交易日用的名單）。
+    screen_date = data.get("screenDate")
+    sim_eligible = bool(screen_date and sim_day and screen_date < sim_day)
+    if sim_eligible:
+        for row in data["rows"]:
+            day, bars = bars_by_code[row["code"]]
+            if bars and day == sim_day:
+                sim_rows.append({"code": row["code"], "trade": judge(row, bars)})
+            else:
+                sim_rows.append({"code": row["code"], "trade": None, "error": True})
     trades = [r["trade"] for r in sim_rows if r["trade"]]
     wins = sum(1 for t in trades if t["pnl"] > 0)
+    try:
+        trend = compute_trend(now)
+    except Exception as e:
+        trend = None
+        print(f"trend failed: {e}", file=sys.stderr)
     data.update({
         "updatedAt": now.isoformat(timespec="seconds"),
         "preopen": preopen,
+        "trend": trend,
         "quotes": quotes,
-        "sim": {"date": sim_day, "rows": sim_rows, "traded": len(trades),
-                "wins": wins, "losses": len(trades) - wins,
-                "winRate": round(wins / len(trades) * 100, 1) if trades else None,
-                "pnl": sum(t["pnl"] for t in trades), "failed": failed},
+        "sim": ({"date": sim_day, "screenDate": screen_date, "status": "ok",
+                 "rows": sim_rows, "traded": len(trades),
+                 "wins": wins, "losses": len(trades) - wins,
+                 "winRate": round(wins / len(trades) * 100, 1) if trades else None,
+                 "pnl": sum(t["pnl"] for t in trades), "failed": failed}
+                if sim_eligible else
+                {"date": sim_day, "screenDate": screen_date,
+                 "status": "not_started",
+                 "message": "模擬尚未開始：清單是給下一交易日用的，"
+                            "只能用前一天選股操作，不回跑同日。",
+                 "rows": [], "traded": 0, "wins": 0, "losses": 0,
+                 "winRate": None, "pnl": 0, "failed": failed}),
     })
     with open(DATA, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     print(f"preopen got: {got}; quotes: {len(quotes)}/{len(data['rows'])}; "
-          f"sim date {sim_day} traded {len(trades)} pnl {data['sim']['pnl']} failed {failed}")
+          f"sim date {sim_day} traded {len(trades)} pnl {data['sim']['pnl']} failed {failed}; "
+          f"trend {trend['light'] if trend else None} "
+          f"score {trend['score'] if trend else None} "
+          f"signals {[k for k, v in (trend or {}).get('signals', {}).items() if v]}")
 
 
 if __name__ == "__main__":
