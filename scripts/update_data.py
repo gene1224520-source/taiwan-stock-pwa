@@ -9,7 +9,7 @@ fallback 期交所「期貨每日交易行情查詢」盤後報表與 OpenAPI Da
 
 選股 rows：每檔抓 Yahoo 日K重算 MA5/MA20、今日量與支撐/壓力
 （近20日成交量前3大大量K收盤價取上下最近者，缺席時近30日多次碰觸價補上；
-撐壓超出最新收盤 ±6.5% 設 null），產業別抓證交所/櫃買 OpenAPI 基本資料。
+撐壓只選距基準價 2%–7%（含邊界，太近太遠都設 null），產業別抓證交所/櫃買 OpenAPI 基本資料。
 清單成員與基準價/screenDate 不動；抓不到日K的檔保留舊值。
 
 盤中趨勢 trend：Yahoo ^TWII 1分鐘K＋證交所 MI_5MINS 累積成交金額估算
@@ -271,13 +271,24 @@ def daily_bars(code, market):
     return out
 
 
+SR_MIN, SR_MAX = 0.02, 0.07  # 撐壓距基準價絕對值只選 2%–7%（含邊界）
+
+
+def sr_in_band(level, anchor):
+    if level is None or not anchor:
+        return False
+    dist = abs(level / anchor - 1)
+    return SR_MIN - 1e-9 <= dist <= SR_MAX + 1e-9
+
+
 def compute_sr(bars):
     """以最新收盤為基準重算撐壓/MA/今日量。
 
     大量K＝近20日（含最新日）成交量前3大日K，收盤價取基準上下最近者；
     缺席時近30日高低價位多次碰觸補上（1%內碰觸天數>=2，
     分數＝碰觸天數－距離%／5，取最高分）。
-    撐壓超出基準 ±6.5% 設 null（不顯示、不觸發）。
+    撐壓只選距基準價絕對值 2%–7%（含邊界；<2% 太近、>7% 太遠都不要），
+    候選在選的時候就套區間，被擋改找區間內其他候選；區間外設 null。
     """
     anchor = bars[-1]["c"]
     closes = [b["c"] for b in bars]
@@ -287,9 +298,11 @@ def compute_sr(bars):
     cand = sorted(bars[-20:], key=lambda b: -b["v"])[:3]
     levels = {}
     for side, pool in (("resistance", [b for b in cand
-                                       if anchor < b["c"] <= anchor * 1.065]),
+                                       if b["c"] > anchor
+                                       and sr_in_band(b["c"], anchor)]),
                        ("support", [b for b in cand
-                                    if anchor * 0.935 <= b["c"] < anchor])):
+                                    if b["c"] < anchor
+                                    and sr_in_band(b["c"], anchor)])):
         if pool:
             b = (min if side == "resistance" else max)(pool, key=lambda x: x["c"])
             levels[side] = (b["c"], {"date": b["date"],
@@ -309,9 +322,11 @@ def compute_sr(bars):
                 continue
             best = None
             for lv in prices:
-                if side == "resistance" and not (anchor < lv <= anchor * 1.065):
+                if side == "resistance" and not (lv > anchor
+                                                 and sr_in_band(lv, anchor)):
                     continue
-                if side == "support" and not (anchor * 0.935 <= lv < anchor):
+                if side == "support" and not (lv < anchor
+                                              and sr_in_band(lv, anchor)):
                     continue
                 days = touch_days(lv)
                 if len(days) < 2:
@@ -327,7 +342,7 @@ def compute_sr(bars):
                                      "source": "touch", "touches": len(days)})
     for side in ("resistance", "support"):
         lv, meta = levels.get(side, (None, None))
-        if lv is not None and abs(lv / anchor - 1) > 0.065:
+        if lv is not None and not sr_in_band(lv, anchor):
             lv, meta = None, None
         out[side] = round(lv, 2) if lv is not None else None
         out[side + "Meta"] = meta
@@ -586,11 +601,11 @@ def judge(row, bars):
         cum_pv += b["c"] * b["v"]; cum_v += b["v"]
         vwap[b["t"]] = cum_pv / cum_v if cum_v else b["c"]
     sup, res = row.get("support"), row.get("resistance")
-    base = row.get("price")  # ±6.5% 規則：超出基準價的撐壓不觸發
+    base = row.get("price")  # 2%–7% 規則：區間外的撐壓不觸發
     if base:
-        if sup and abs(sup / base - 1) > 0.065:
+        if sup and not sr_in_band(sup, base):
             sup = None
-        if res and abs(res / base - 1) > 0.065:
+        if res and not sr_in_band(res, base):
             res = None
     for b in bars:
         if not trade:

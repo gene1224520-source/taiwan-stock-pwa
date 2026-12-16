@@ -186,7 +186,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
     <div class="summary-big" id="screenTitle">— 檔</div>
     <div class="tiles" id="screenTiles" style="margin-top:14px"></div>
     <div class="card-foot">「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。</div>
-    <details><summary>查看說明</summary><p>條件：MA5&gt;MA20、成交量佔股本&gt;5%、5 日均量&gt;8,000 張、股價&gt;50 元。支撐／壓力：近 20 日成交量前 3 大的大量 K 收盤價，取基準價上下最近者，缺席時以近 30 日多次碰觸價補上；撐壓超出基準價 ±6.5% 就顯示沒有（模擬也不觸發）。距現價 % 以目前顯示價即時計算。清單為預置名單（標示基準日），現價與撐壓由後台定時更新寫入 data.json；尚無後台現價的檔顯示基準價。</p></details>
+    <details><summary>查看說明</summary><p>條件：MA5&gt;MA20、成交量佔股本&gt;5%、5 日均量&gt;8,000 張、股價&gt;50 元。支撐／壓力：近 20 日成交量前 3 大的大量 K 收盤價，取基準價上下最近者，缺席時以近 30 日多次碰觸價補上；撐壓只選距基準價 2%–7%（含邊界，太近太遠都不要），區間外顯示沒有（模擬也不觸發）。距現價 % 以目前顯示價即時計算。清單為預置名單（標示基準日），現價與撐壓由後台定時更新寫入 data.json；尚無後台現價的檔顯示基準價。</p></details>
   </div>
   <div class="list-grid" id="screenList"></div>
 </section>
@@ -432,8 +432,9 @@ function render(){
   `<div class="tile"><div class="t-label">資料更新</div><div class="t-value" style="font-size:15px">${upd||'尚未更新'}</div></div>`+
   `<div class="tile"><div class="t-label">篩選條件</div><div class="t-value" style="font-size:15px">MA5&gt;MA20 等</div></div>`;
  const srBox=(kind,level,meta,price,base)=>{
-  // ±6.5% 規則：超出基準價就顯示沒有（後台未重算前也生效）
-  const ok=level!=null&&base>0&&Math.abs(level/base-1)<=0.065;
+  // 2%–7% 規則：距基準價絕對值在區間外就顯示沒有（後台未重算前也生效）
+  const distBase=level!=null&&base>0?Math.abs(level/base-1):null;
+  const ok=distBase!=null&&distBase>=0.02-1e-9&&distBase<=0.07+1e-9;
   const cls=kind==='res'?'sr-res':'sr-sup';
   const name=kind==='res'?'壓力':'支撐';
   if(!ok)return `<div class="sr-box ${cls}"><b>${name}</b> 沒有${name}</div>`;
