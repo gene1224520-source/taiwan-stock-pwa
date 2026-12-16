@@ -33,3 +33,7 @@ cd taiwan-stock-pwa
 python3 -m http.server 8000
 # 開 http://localhost:8000
 ```
+
+## 後台自動更新（GitHub Actions）
+
+瀏覽器直連 TWSE/Yahoo 會被 CORS 擋，改由 `.github/workflows/update-data.yml` 在交易日台北時間 08:40 / 09:30 / 10:30 / 13:35 / 15:20（GitHub cron 為 UTC 且可能延遲）跑 `scripts/update_data.py`（標準庫、無 API Key），抓美股/VIX、17 檔現價與當日 1 分鐘 K、判定模擬結果，寫回 `data.json` 並 commit。頁面只讀 `data.json`，更新按鈕重新讀取（cache-bust）。也可在 repo 的 Actions 頁面手動 Run workflow。試撮與台指期夜盤公開來源抓不到，標示不計票；選股清單維持預置 17 檔與撐壓、標示基準日。
