@@ -5,7 +5,7 @@
 
 ## 功能
 
-- **盤前判讀**：美股 Nasdaq/Dow、VIX；試撮漲跌家數與台指期夜盤在瀏覽器端抓不到，誠實標示「抓不到・不計票」，不拿舊資料充數。
+- **盤前判讀**：美股 Nasdaq/Dow、VIX、台指期夜盤（後台抓期交所 MIS 盤後行情 TX 近月，標日期/時間；只計目標歸屬日，舊資料標已過期不計票）；試撮漲跌家數抓不到，誠實標示「抓不到・不計票」，不拿舊資料充數。
 - **選股清單**：條件 MA5>MA20、成交量佔股本>5%、5日均量>8,000張、股價>50元，含支撐/壓力。純前端全市場掃描受 CORS 與資料量限制，使用 repo 內預置清單 `data.json`（標示基準日；目前為 2026-12-16 收盤、MA5>MA20 統一參數共 17 檔，與開盤前15分鐘及模擬室名單一致）；現價嘗試抓 TWSE MIS，失敗時顯示基準價並標示。
 - **模擬室**：09:25–10:30 觸支撐做多1張、觸壓力做空1張（09:25前觸碰不算、須回到另一側再觸碰；10:30後不進場只等出場）；停利賺2.5%與碰均價線VWAP取賺較多者；停損虧2%（無均線停損）；收盤平倉。手續費群益2折（買賣各0.0285%、最低20元），證交稅0.15%。顯示勝/敗與勝率，紀錄存瀏覽器 localStorage。
 
@@ -36,4 +36,4 @@ python3 -m http.server 8000
 
 ## 後台自動更新（GitHub Actions）
 
-瀏覽器直連 TWSE/Yahoo 會被 CORS 擋，改由 `.github/workflows/update-data.yml` 在交易日台北時間 08:40 / 09:30 / 10:30 / 13:35 / 15:20（GitHub cron 為 UTC 且可能延遲）跑 `scripts/update_data.py`（標準庫、無 API Key），抓美股/VIX、17 檔現價與當日 1 分鐘 K、判定模擬結果，寫回 `data.json` 並 commit。頁面只讀 `data.json`，更新按鈕重新讀取（cache-bust）。也可在 repo 的 Actions 頁面手動 Run workflow。試撮與台指期夜盤公開來源抓不到，標示不計票；選股清單維持預置 17 檔與撐壓、標示基準日。
+瀏覽器直連 TWSE/Yahoo 會被 CORS 擋，改由 `.github/workflows/update-data.yml` 在交易日台北時間 08:40 / 09:30 / 10:30 / 13:35 / 15:20（GitHub cron 為 UTC 且可能延遲）跑 `scripts/update_data.py`（標準庫、無 API Key），抓美股/VIX、17 檔現價與當日 1 分鐘 K、判定模擬結果，寫回 `data.json` 並 commit。頁面只讀 `data.json`，更新按鈕重新讀取（cache-bust）。也可在 repo 的 Actions 頁面手動 Run workflow。台指期夜盤優先抓期交所 MIS 盤後行情（getQuoteList MarketType=1、TX 近月，常回 520 會重試），fallback 期交所盤後報表/OpenAPI 盤後列；只計目標歸屬日，舊資料標已過期不計票，抓不到寫 null；試撮公開來源抓不到，標示不計票；選股清單維持預置 17 檔與撐壓、標示基準日。

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """後台抓公開行情寫入 data.json（GitHub Actions 定時跑，無 API Key）。
 
-來源：Yahoo Finance chart API（伺服器端無 CORS 問題）。
-選股清單維持 data.json 預置 17 檔與支撐/壓力（全市場掃描不在此做，基準日標示於頁面）。
-抓不到的項目寫 null，頁面誠實標示「抓不到・不計票」，不編數字。
+來源：Yahoo Finance chart API（美股/VIX/台股）；台指期夜盤優先抓期交所 MIS
+盤後行情（mis.taifex.com.tw getQuoteList MarketType=1，TX 近月，常回 520 需重試），
+fallback 期交所「期貨每日交易行情查詢」盤後報表與 OpenAPI DailyMarketReportFut 盤後列。
+夜盤日期驗證：只計目標歸屬日（15:00後=今天、其餘=昨天，週末推回週五），
+其他日期標 stale 已過期不計票。抓不到寫 null，不編數字。
 """
-import json, os, sys, urllib.parse, urllib.request
-from datetime import datetime, timezone, timedelta
+import http.client, http.cookiejar, json, os, re, sys, time, urllib.parse, urllib.request
+from datetime import datetime, timezone, timedelta, date
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data.json")
@@ -31,6 +33,60 @@ def daily(symbol):
             "date": datetime.fromtimestamp(ts, TPE).strftime("%Y-%m-%d")}
 
 
+def parse_night(html, query_date):
+    """從期交所盤後報表 HTML 取 TX 成交量最大契約的最後成交價/漲跌。
+
+    query_date 為歸屬日（YYYY-MM-DD）。報表須含該歸屬日與盤後時段標示，
+    且契約列可解析，否則回 None（不以其他日期資料充數）。
+    """
+    text = re.sub(r"<script.*?</script>", " ", html, flags=re.S | re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    y, m, d = query_date.split("-")
+    if f"{y}/{m}/{d}" not in text or "盤後交易時段行情表" not in text:
+        return None
+    rows = []
+    # TX 202612 開 高 低 最後成交價 ▲/▼漲跌價 ▲/▼漲跌% 成交量 ...
+    pat = re.compile(
+        r"\bTX (20\d{4}) [\d,]+(?:\.\d+)? [\d,]+(?:\.\d+)? [\d,]+(?:\.\d+)? "
+        r"([\d,]+(?:\.\d+)?) [▲▼]?([+-]?[\d,]+(?:\.\d+)?) "
+        r"[▲▼]?([+-]?[\d.]+)% ([\d,]+)")
+    for contract, last, change, pct, vol in pat.findall(text):
+        rows.append({"contract": contract,
+                     "price": float(last.replace(",", "")),
+                     "change": float(change.replace(",", "")),
+                     "pct": float(pct),
+                     "volume": int(vol.replace(",", ""))})
+    if not rows:
+        return None
+    best = max(rows, key=lambda r: r["volume"])
+    if best["volume"] <= 0:
+        return None
+    return {"price": best["price"], "pct": best["pct"],
+            "change": best["change"], "contract": best["contract"],
+            "date": query_date}
+
+
+def night_session(now):
+    """最近一個已收盤夜盤（期交所官方盤後報表）。
+
+    歸屬日規則：當日 05:00 後查當日（昨晚~今晨的夜盤）；
+    00:00~05:00 夜盤進行中，查前一日已收盤的那場。
+    15:20 更新時今晚夜盤剛開始、報表無資料，仍顯示當日歸屬的上一場並標日期。
+    """
+    day = now.date()
+    if now.hour < 5:
+        day = day - timedelta(days=1)
+    query = day.strftime("%Y/%m/%d")
+    url = ("https://www.taifex.com.tw/cht/3/futDailyMarketReport?"
+           + urllib.parse.urlencode({"queryDate": query, "MarketCode": "1",
+                                     "commodity_id": "TX"}))
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        html = r.read().decode("utf-8", "ignore")
+    return parse_night(html, day.strftime("%Y-%m-%d"))
+
+
 def bars_1m(code, market):
     sym = code + (".TWO" if market == "上櫃" else ".TW")
     r = yahoo(sym, "1d", "1m")
@@ -44,6 +100,130 @@ def bars_1m(code, market):
         out.append({"t": d.strftime("%H:%M"), "h": q["high"][i], "l": q["low"][i],
                     "c": q["close"][i], "v": q["volume"][i] or 0})
     return day, [b for b in out if "09:00" <= b["t"] <= "13:30"]
+
+
+def expected_night_date(now):
+    """夜盤歸屬日：15:00後=今天、05:00前/白天=昨天（昨晚夜盤收盤供盤前判讀）；
+    週末往回推到週五。只計此日期的夜盤，其他標已過期不計票。"""
+    d = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
+def _num(v):
+    try:
+        return float(str(v).replace(",", "").replace("%", ""))
+    except Exception:
+        return None
+
+
+def night_mis(now):
+    """期交所 MIS 盤後行情，TX 近月。520 很常見，重試 8 次。"""
+    payload = {"MarketType": "1", "SymbolType": "F", "KindID": "1", "CID": "TXF",
+               "ExpireMonth": "", "RowSize": "全部", "PageNo": "",
+               "SortColumn": "", "AscDesc": "A"}
+    last_err = None
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    for i in range(8):
+        req = urllib.request.Request(
+            "https://mis.taifex.com.tw/futures/api/getQuoteList",
+            data=json.dumps(payload).encode(),
+            headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                                   "AppleWebKit/537.36 Chrome/120 Safari/537.36",
+                     "Content-Type": "application/json",
+                     "Referer": "https://mis.taifex.com.tw/futures/"},
+            method="POST")
+        try:
+            if i == 0:  # 先開首頁拿 cookie（520 也可能已 set）
+                try:
+                    opener.open(urllib.request.Request(
+                        "https://mis.taifex.com.tw/futures/",
+                        headers={"User-Agent": "Mozilla/5.0"}), timeout=15).read()
+                except Exception:
+                    pass
+            with opener.open(req, timeout=20) as r:
+                quotes = json.load(r)["RtData"]["QuoteList"]
+            break
+        except Exception as e:
+            last_err = e
+            if i < 7:
+                time.sleep(6)
+    else:
+        raise RuntimeError(f"MIS failed after retries: {last_err}")
+    fut = []
+    for q in quotes:
+        sid = q.get("SymbolID", "")
+        if sid.startswith("TXF") and sid.endswith("-M") and _num(q.get("CLastPrice")):
+            # TXFA7-M: 月份字母 A-L、年份尾數，排序取近月
+            fut.append(((int(sid[4]), sid[3]), q))
+    if not fut:
+        raise RuntimeError("MIS no TX futures quote")
+    q = sorted(fut)[0][1]
+    d = q.get("CDate", "")
+    qdate = date(int(d[:4]), int(d[4:6]), int(d[6:8]))
+    t = (q.get("CTime") or "").zfill(6)
+    return {"price": _num(q["CLastPrice"]), "diff": _num(q.get("CDiff")),
+            "pct": _num(q.get("CDiffRate")), "ref": _num(q.get("CRefPrice")),
+            "date": qdate.isoformat(),
+            "time": f"{t[:2]}:{t[2:4]}:{t[4:6]}" if t.strip("0") else None,
+            "contract": q.get("DispCName"), "source": "期交所MIS夜盤",
+            "stale": qdate != expected_night_date(now)}
+
+
+def night_openapi(now):
+    """fallback：期交所 OpenAPI 期貨每日行情的盤後列（夜盤收盤後才更新）。
+    urllib 常 IncompleteRead，用 partial salvage 截到最後一筆完整物件。"""
+    req = urllib.request.Request(
+        "https://openapi.taifex.com.tw/v1/DailyMarketReportFut",
+        headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = r.read()
+    except http.client.IncompleteRead as e:
+        body = e.partial
+    text = body.decode("utf-8", "ignore")
+    try:
+        rows = json.loads(text)
+    except Exception:
+        rows = json.loads(text[:text.rfind("},") + 1] + "]")
+    tx = [x for x in rows if x.get("Contract") == "TX"
+          and x.get("TradingSession") == "盤後"
+          and "/" not in x.get("ContractMonth(Week)", "")
+          and _num(x.get("Last")) is not None]
+    if not tx:
+        raise RuntimeError("OpenAPI no TX after-hours row")
+    x = sorted(tx, key=lambda r: r["ContractMonth(Week)"])[0]
+    d = x["Date"]
+    qdate = date(int(d[:4]), int(d[4:6]), int(d[6:8]))
+    return {"price": _num(x["Last"]), "diff": _num(x.get("Change")),
+            "pct": _num(x.get("%")), "ref": None,
+            "date": qdate.isoformat(), "time": None,
+            "contract": "臺指期" + x["ContractMonth(Week)"],
+            "source": "期交所OpenAPI盤後",
+            "stale": qdate != expected_night_date(now)}
+
+
+def night(now):
+    try:
+        return night_mis(now)
+    except Exception as e:
+        print(f"night MIS failed: {e}", file=sys.stderr)
+    try:
+        r = night_session(now)  # 期交所盤後報表，歸屬日為次一營業日
+        if r:
+            # 報表 date 是歸屬日；換算夜盤起始日 = 歸屬日前一交易日近似
+            # 以 expected 驗證：08:40 時歸屬日應為今天
+            exp_attr = now.date() if now.hour >= 5 else now.date() - timedelta(days=1)
+            return {"price": r["price"], "diff": r.get("change"),
+                    "pct": r["pct"], "ref": None, "date": r["date"],
+                    "time": None, "contract": "臺指期" + r["contract"],
+                    "source": "期交所盤後報表",
+                    "stale": r["date"] != exp_attr.isoformat()}
+    except Exception as e:
+        print(f"night report failed: {e}", file=sys.stderr)
+    return night_openapi(now)
 
 
 def pnl(direction, entry, exit_):
@@ -118,8 +298,14 @@ def main():
             preopen[key] = daily(sym); got.append(key)
         except Exception as e:
             preopen[key] = None; print(f"preopen {key} failed: {e}", file=sys.stderr)
-    preopen["night"] = None   # 台指期夜盤公開來源抓不到，誠實標示
-    preopen["trial"] = None   # 試撮家數同上
+    try:
+        preopen["night"] = night(now)
+        if preopen["night"]:
+            got.append("night")
+    except Exception as e:
+        preopen["night"] = None
+        print(f"preopen night failed: {e}", file=sys.stderr)
+    preopen["trial"] = None   # 試撮家數公開來源抓不到，誠實標示
     quotes, sim_rows, sim_day, failed = {}, [], None, 0
     for row in data["rows"]:
         try:

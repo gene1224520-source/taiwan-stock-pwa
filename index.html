@@ -38,7 +38,7 @@ details{margin-top:8px}summary{color:var(--accent);cursor:pointer;padding:6px 0}
   <div class="card"><div class="muted">綜合判讀（只計抓得到且日期正確的項目）</div>
   <div class="big" id="verdict">尚未更新</div><div id="verdictNote" class="muted"></div>
   <p><button class="action" id="refreshPre">重新讀取</button></p><div class="muted">按鈕只是重新讀取後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。</div>
-  <details><summary>查看說明</summary><p class="muted">四項：美股 Nasdaq/Dow、VIX（&gt;20 波動大）、試撮漲跌家數（08:30–09:00）、台指期夜盤。資料由 GitHub Actions 後台定時抓公開行情寫入 data.json（交易日台北 08:40/09:30/10:30/13:35/15:20，cron 可能延遲）。試撮與台指期夜盤公開來源抓不到，標示「抓不到・不計票」。</p></details></div>
+  <details><summary>查看說明</summary><p class="muted">四項：美股 Nasdaq/Dow、VIX（&gt;20 波動大）、試撮漲跌家數（08:30–09:00）、台指期夜盤。資料由 GitHub Actions 後台定時抓公開行情寫入 data.json（交易日台北 08:40/09:30/10:30/13:35/15:20，cron 可能延遲）。台指期夜盤由後台抓期交所 MIS 盤後行情（TX 近月，標日期/時間與來源；只計目標歸屬日，舊資料標已過期不計票）；試撮公開來源抓不到，標示「抓不到・不計票」。</p></details></div>
   <div class="grid" id="preCards"></div>
 </section>
 
@@ -81,10 +81,18 @@ function render(){
   let tag='';
   if(isVix){tag=d.price>20?'波動大':'波動正常';if(d.price>20)notes.push('VIX高於20')}
   else if(d.pct>0){bull++;tag='偏多'}else{bear++;tag='偏空'}
-  cards.push(`<div class="card"><div class="muted">${label}（${d.date}）</div><div class="big" style="font-size:24px">${fmt(d.price)}</div><div class="${d.pct>=0?'up':'down'}">${d.pct>=0?'+':''}${fmt(d.pct)}%・${tag}</div></div>`);
+  const extra=d.change!=null?`（${d.change>=0?'+':''}${fmt(d.change,0)}點${d.contract?'・'+d.contract+'契約':''}）`:'';
+  cards.push(`<div class="card"><div class="muted">${label}（${d.date}）</div><div class="big" style="font-size:24px">${fmt(d.price)}</div><div class="${d.pct>=0?'up':'down'}">${d.pct>=0?'+':''}${fmt(d.pct)}%${extra}・${tag}</div></div>`);
+ };
+ const nightItem=d=>{
+  if(!d){cards.push(`<div class="card"><div class="muted">台指期夜盤</div><div>抓不到・不計票</div></div>`);notes.push('台指期夜盤抓不到');return}
+  const stale=d.stale; let tag=stale?'已過期・不計票':(d.pct>0?'偏多':'偏空');
+  if(!stale){if(d.pct>0)bull++;else bear++}else notes.push('台指期夜盤已過期');
+  const diff=d.diff!=null?`${d.diff>=0?'+':''}${fmt(d.diff,0)}點・`:'';
+  cards.push(`<div class="card"><div class="muted">台指期夜盤（${d.date}${d.time?' '+d.time.slice(0,5):''}）</div><div class="big" style="font-size:24px">${fmt(d.price,0)}</div><div class="${d.pct>=0?'up':'down'}">${diff}${d.pct>=0?'+':''}${fmt(d.pct)}%・${tag}</div><div class="muted">${d.contract||''}${d.source?'・'+d.source:''}</div></div>`);
  };
  item('美股 Nasdaq',p.nasdaq);item('美股 Dow',p.dow);item('VIX',p.vix,true);
- item('試撮漲跌家數',p.trial);item('台指期夜盤',p.night);
+ item('試撮漲跌家數',p.trial);nightItem(p.night);
  $('#preCards').innerHTML=cards.join('');
  $('#verdict').textContent=(bull+bear===0)?'資料不足':bull>bear?'偏開高':bear>bull?'偏開低':'多空分歧';
  $('#verdictNote').textContent=`偏多 ${bull}：偏空 ${bear}${notes.length?'｜'+notes.join('、'):''}｜${updatedText()}`;
