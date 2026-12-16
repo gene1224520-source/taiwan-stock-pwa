@@ -14,7 +14,9 @@ fallback 期交所「期貨每日交易行情查詢」盤後報表與 OpenAPI Da
 
 盤中趨勢 trend：Yahoo ^TWII 1分鐘K＋證交所 MI_5MINS 累積成交金額估算
 均價線VWAP與量能速率、MI_INDEX 上市漲跌家數、期交所 MIS 台指期價差；
-訊號抓不到寫 null 不計分。這是定時快照，不是即時行情。
+指數漲跌幅的昨收抓 ^TWII 日K取 trend day 之前最後一個收盤
+（不用 1分鐘K meta 的 chartPreviousClose，清晨跑會抓到錯誤昨收），
+抓不到 pct 寫 null。訊號抓不到寫 null 不計分。這是定時快照，不是即時行情。
 """
 import http.client, http.cookiejar, json, os, re, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta, date
@@ -399,6 +401,29 @@ def enrich_rows(data):
 
 
 # ---------- 盤中趨勢 ----------
+def twii_prev_close(day):
+    """昨收：^TWII 日K中 trend day 之前最後一個收盤。
+
+    不用 1分鐘K meta 的 chartPreviousClose——清晨跑時它可能停在
+    前前一交易日（2026-12-17 清晨實測給 12/14 收盤 37,028.2，
+    跳過 12/15 的 36,102.06，漲跌幅算錯）。日K當日收盤可能還是
+    None，只取日期 < day 且收盤非空的最後一根；抓不到回 None，
+    前端 pct 寫 null，不給錯值。range 用 10d 涵蓋連假。
+    """
+    try:
+        r = yahoo("^TWII", "10d", "1d")
+        q = r["indicators"]["quote"][0]
+        prev = None
+        for ts, close in zip(r["timestamp"], q["close"]):
+            d = datetime.fromtimestamp(ts, TPE).strftime("%Y-%m-%d")
+            if close is not None and d < day:
+                prev = close
+        return prev
+    except Exception as e:
+        print(f"trend TWII prev close failed: {e}", file=sys.stderr)
+        return None
+
+
 def twii_bars():
     r = yahoo("^TWII", "1d", "1m")
     q = r["indicators"]["quote"][0]
@@ -410,7 +435,7 @@ def twii_bars():
         day = d.strftime("%Y-%m-%d")
         out.append({"t": d.strftime("%H:%M"), "c": q["close"][i],
                     "h": q["high"][i], "l": q["low"][i]})
-    prev = r["meta"].get("chartPreviousClose") or r["meta"].get("previousClose")
+    prev = twii_prev_close(day) if day else None
     return day, prev, [b for b in out if "09:00" <= b["t"] <= "13:30"]
 
 
