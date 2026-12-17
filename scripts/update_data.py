@@ -17,6 +17,12 @@ fallback 期交所「期貨每日交易行情查詢」盤後報表與 OpenAPI Da
 指數漲跌幅的昨收抓 ^TWII 日K取 trend day 之前最後一個收盤
 （不用 1分鐘K meta 的 chartPreviousClose，清晨跑會抓到錯誤昨收），
 抓不到 pct 寫 null。訊號抓不到寫 null 不計分。這是定時快照，不是即時行情。
+
+均線方向過濾（VWAP direction filter）：做多觸支撐需進場價 >= VWAP 或在
+VWAP 下方 0.5% 內，且目前 VWAP 高於 10 分鐘前；做空觸壓力需進場價
+< VWAP，且目前 VWAP 低於 10 分鐘前。被擋觸碰不消耗當日一筆額度，
+價格須回到撐壓另一側再觸碰才重判；被擋明細（時間/方向/觸價/VWAP/
+原因）與 filteredCount 寫入 data.json 的 sim。
 """
 import http.client, http.cookiejar, json, os, re, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta, date
@@ -616,10 +622,46 @@ def pnl(direction, entry, exit_):
     return round(gross - fees - tax)
 
 
+# ---------- 均線方向過濾 ----------
+def _vwap_10m_ago(vwap, hhmm):
+    """10 分鐘前 VWAP；該分鐘缺 bar 時取其前最近一根，無資料回 None。"""
+    target = _shift_min(hhmm, -10)
+    keys = [t for t in vwap if t <= target]
+    return vwap[max(keys)] if keys else None
+
+
+def vwap_filter(direction, entry, vwap_now, vwap_10m):
+    """回傳 (是否通過, 被擋原因或 None)。
+
+    做多：進場價 >= VWAP 或在 VWAP 下方 0.5% 內，且 VWAP 高於 10 分鐘前。
+    做空：進場價 < VWAP，且 VWAP 低於 10 分鐘前。
+    10 分鐘前 VWAP 無資料時無法確認方向，擋下並標明原因。
+    """
+    if vwap_10m is None:
+        return False, "10分鐘前VWAP無資料，無法確認均線方向"
+    if direction == "long":
+        if entry < vwap_now * 0.995:
+            return False, "進場價低於VWAP超過0.5%"
+        if not vwap_now > vwap_10m:
+            return False, "VWAP未高於10分鐘前（均線未向上）"
+    else:
+        if not entry < vwap_now:
+            return False, "進場價未低於VWAP"
+        if not vwap_now < vwap_10m:
+            return False, "VWAP未低於10分鐘前（均線未向下）"
+    return True, None
+
+
 def judge(row, bars):
-    """09:25-10:30觸撐做多/觸壓做空；停利2.5%與均線賺較多；停損2%；收盤平倉。"""
+    """09:25-10:30觸撐做多/觸壓做空；停利2.5%與均線賺較多；停損2%；收盤平倉。
+
+    均線方向過濾見 vwap_filter。被擋觸碰記錄於 filtered、不消耗當日
+    一筆額度，並解除該側 armed，價格須回到撐壓另一側再觸碰才重判。
+    回傳 (trade 或 None, filtered 明細 list)。
+    """
     armed_l = armed_s = True
     trade = None
+    filtered = []
     cum_pv = cum_v = 0.0
     vwap = {}
     for b in bars:
@@ -642,10 +684,29 @@ def judge(row, bars):
                 break
             if sup and not armed_l and b["l"] > sup: armed_l = True
             if res and not armed_s and b["h"] < res: armed_s = True
+            cand = None
             if sup and armed_l and b["l"] <= sup <= b["h"]:
-                trade = {"dir": "long", "entry": sup, "entryTime": b["t"]}
+                cand = ("long", sup)
             elif res and armed_s and b["l"] <= res <= b["h"]:
-                trade = {"dir": "short", "entry": res, "entryTime": b["t"]}
+                cand = ("short", res)
+            if cand:
+                direction, entry = cand
+                vw, vw10 = vwap[b["t"]], _vwap_10m_ago(vwap, b["t"])
+                ok, reason = vwap_filter(direction, entry, vw, vw10)
+                if ok:
+                    trade = {"dir": direction, "entry": entry,
+                             "entryTime": b["t"]}
+                else:
+                    filtered.append({
+                        "time": b["t"], "dir": direction,
+                        "touchPrice": entry, "entry": entry,
+                        "vwap": round(vw, 2),
+                        "vwap10mAgo": round(vw10, 2) if vw10 is not None else None,
+                        "reason": reason})
+                    if direction == "long":
+                        armed_l = False
+                    else:
+                        armed_s = False
             if not trade:
                 continue
         if trade and b["t"] > trade["entryTime"]:
@@ -668,14 +729,13 @@ def judge(row, bars):
                     trade.update(exit=round(sl, 2), exitTime=b["t"], reason="虧損2%停損")
             if "exit" in trade:
                 trade["pnl"] = pnl(trade["dir"], e, trade["exit"])
-                return trade
+                return trade, filtered
     if trade and bars:
         last = bars[-1]
         trade.update(exit=last["c"], exitTime=last["t"], reason="收盤平倉",
                      pnl=pnl(trade["dir"], trade["entry"], last["c"]))
-        return trade
-    return None
-
+        return trade, filtered
+    return None, filtered
 
 def main():
     with open(DATA, encoding="utf-8") as f:
@@ -714,13 +774,25 @@ def main():
     # 同日清單不得回跑同日（那是給下一交易日用的名單）。
     screen_date = data.get("screenDate")
     sim_eligible = bool(screen_date and sim_day and screen_date < sim_day)
+    # 清掉舊版方向欄位（已取消，不保留）
+    data.pop("directionFilter", None)
+    data.pop("directionFilters", None)
+    filtered_all = []
     if sim_eligible:
         for row in data["rows"]:
             day, bars = bars_by_code[row["code"]]
             if bars and day == sim_day:
-                sim_rows.append({"code": row["code"], "trade": judge(row, bars)})
+                trade, filtered = judge(row, bars)
+                sim_rows.append({"code": row["code"], "trade": trade,
+                                 "filtered": filtered,
+                                 "filteredCount": len(filtered)})
+                filtered_all.extend(
+                    {"code": row["code"], "name": row.get("name"), **f}
+                    for f in filtered)
             else:
-                sim_rows.append({"code": row["code"], "trade": None, "error": True})
+                sim_rows.append({"code": row["code"], "trade": None,
+                                 "filtered": [], "filteredCount": 0,
+                                 "error": True})
     trades = [r["trade"] for r in sim_rows if r["trade"]]
     wins = sum(1 for t in trades if t["pnl"] > 0)
     try:
@@ -737,18 +809,22 @@ def main():
                  "rows": sim_rows, "traded": len(trades),
                  "wins": wins, "losses": len(trades) - wins,
                  "winRate": round(wins / len(trades) * 100, 1) if trades else None,
-                 "pnl": sum(t["pnl"] for t in trades), "failed": failed}
+                 "pnl": sum(t["pnl"] for t in trades), "failed": failed,
+                 "filtered": filtered_all,
+                 "filteredCount": len(filtered_all)}
                 if sim_eligible else
                 {"date": sim_day, "screenDate": screen_date,
                  "status": "not_started",
                  "message": "模擬尚未開始：清單是給下一交易日用的，"
                             "只能用前一天選股操作，不回跑同日。",
                  "rows": [], "traded": 0, "wins": 0, "losses": 0,
-                 "winRate": None, "pnl": 0, "failed": failed}),
+                 "winRate": None, "pnl": 0, "failed": failed,
+                 "filtered": [], "filteredCount": 0}),
     })
     with open(DATA, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     print(f"preopen got: {got}; quotes: {len(quotes)}/{len(data['rows'])}; "
+          f"vwap-filtered {len(filtered_all)}; "
           f"sim date {sim_day} traded {len(trades)} pnl {data['sim']['pnl']} failed {failed}; "
           f"trend {trend['light'] if trend else None} "
           f"score {trend['score'] if trend else None} "

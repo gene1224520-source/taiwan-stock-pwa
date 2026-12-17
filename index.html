@@ -101,6 +101,10 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
 .sr-sup{background:#e8effd;color:#1e3a5f}
 .sr-sup b{color:var(--support)}
 .trade-desc{color:var(--muted);font-size:14px;line-height:1.6;margin-top:6px}
+/* 均線方向過濾卡 */
+.filter-main{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:6px}
+.filter-word{font-size:clamp(34px,6vw,52px);font-weight:900;line-height:1.15;letter-spacing:.02em}
+.filter-basis{font-size:16px;line-height:1.6;margin:10px 0 0}
 /* 盤中趨勢 */
 .trend-light{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:8px}
 .trend-dot{width:22px;height:22px;border-radius:50%;flex:none}
@@ -194,13 +198,22 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
 <section id="tab-sim" class="hidden">
   <div class="card">
     <div class="verdict-top">
+      <div class="summary-label" id="filterDate">均線方向過濾（VWAP）</div>
+      <span class="pill pill-gray" id="filterPill">多空都做・順均線才進</span>
+    </div>
+    <div class="filter-main"><span class="filter-word orange" id="filterWord">尚未更新</span></div>
+    <p class="filter-basis" id="filterBasis"></p>
+    <details><summary>查看被擋觸碰明細與說明</summary><p id="filterDetail"></p></details>
+  </div>
+  <div class="card">
+    <div class="verdict-top">
       <div class="summary-label">今日模擬損益</div>
       <button class="refresh" id="runSim">重新讀取</button>
     </div>
     <div class="summary-big" id="simPnl">— 元</div>
     <div class="tiles" id="simTiles" style="margin-top:14px"></div>
     <div class="card-foot" id="simFoot"></div>
-    <details><summary>查看規則</summary><p>09:25–10:30 觸支撐做多 1 張、觸壓力做空 1 張，每檔每天一筆，09:25 前觸碰不算、須回到另一側再觸碰；10:30 後不進場只等出場。停利：賺 2.5% 與碰均價線 VWAP 取賺較多者；停損：虧 2%（無均線停損）；收盤平倉。手續費群益 2 折（買賣各 0.0285%、最低 20 元），證交稅 0.15%。模擬由後台以當日 1 分鐘 K 判定寫入 data.json，頁面顯示結果與資料時間；抓不到的檔標示未判定。「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。純模擬，不保證實際成交。</p></details>
+    <details><summary>查看規則</summary><p>均線方向過濾：做多觸支撐需進場價在 VWAP 上方或下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價低於 VWAP，且 VWAP 低於 10 分鐘前。被擋觸碰不消耗當日一筆額度，須回到撐壓另一側再觸碰才重判。09:25–10:30 觸支撐做多 1 張、觸壓力做空 1 張，每檔每天一筆，09:25 前觸碰不算、須回到另一側再觸碰；10:30 後不進場只等出場。停利：賺 2.5% 與碰均價線 VWAP 取賺較多者；停損：虧 2%（無均線停損）；收盤平倉。手續費群益 2 折（買賣各 0.0285%、最低 20 元），證交稅 0.15%。模擬只能用前一天選股，由後台以當日 1 分鐘 K 判定寫入 data.json，頁面顯示結果與資料時間；抓不到的檔標示未判定。「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。純模擬，不保證實際成交。</p></details>
   </div>
   <div class="list-grid" id="simList"></div>
 </section>
@@ -319,6 +332,32 @@ function renderTrend(upd){
  }else cards+=noData('5. 背離','分鐘資料不足時不計分。');
  $('#trendSignals').innerHTML=cards;
 }
+function renderVwapFilter(){
+ // 均線方向過濾卡：顯示後台 sim.filtered / filteredCount；舊 data.json
+ // 尚無欄位時顯示尚無紀錄，不編數字。
+ const sim=D.sim||{};
+ const filtered=Array.isArray(sim.filtered)?sim.filtered:null;
+ const count=sim.filteredCount!=null?sim.filteredCount:(filtered?filtered.length:null);
+ $('#filterDate').textContent=`均線方向過濾（VWAP）${sim.date?'・'+sim.date:''}`;
+ const word=$('#filterWord'),pill=$('#filterPill');
+ if(count==null){
+  word.textContent='尚無紀錄';word.className='filter-word orange';
+  pill.className='pill pill-orange';pill.textContent='等後台下次更新';
+  $('#filterBasis').textContent='目前這份 data.json 還沒有均線方向過濾紀錄，後台下次定時更新後顯示被擋觸碰筆數。';
+ }else{
+  word.textContent=`被擋 ${count} 次`;word.className='filter-word '+(count?'orange':'up');
+  pill.className='pill pill-gray';pill.textContent='多空都做・順均線才進';
+  $('#filterBasis').textContent=count
+   ?'這些觸碰因進場價與 VWAP 位置或 VWAP 方向不符被擋下，不消耗該檔當日一筆額度；回到撐壓另一側再觸碰會重判。'
+   :'今日尚無觸碰被均線方向過濾擋下。';
+ }
+ const rule='規則：做多觸支撐需進場價 >= VWAP 或在 VWAP 下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價 < VWAP，且 VWAP 低於 10 分鐘前。被擋不消耗一筆，須回到另一側再觸才重判。進場 09:25–10:30、撐壓 ±6.5%、前一天清單、停利 +2.5% 與碰均價線取賺較多者、停損 −2%、群益 2 折費用與證交稅 0.15% 不變。';
+ const list=(filtered&&filtered.length)
+  ?'被擋明細：'+filtered.map(x=>`${x.code||''}${x.name?' '+x.name:''} ${x.dir==='long'?'做多':'做空'} ${x.time||''} 觸價 ${fmt(x.touchPrice??x.entry)}、VWAP ${fmt(x.vwap)}（${x.reason||''}）`).join('；')+'。'
+  :'';
+ $('#filterDetail').textContent=rule+list;
+}
+
 function render(){
  const p=D.preopen||{};
  let bull=0,bear=0;
@@ -466,6 +505,7 @@ function render(){
    <div class="sr">${srBox('res',r.resistance,r.resistanceMeta,price,r.price)}${srBox('sup',r.support,r.supportMeta,price,r.price)}</div></div>`}).join('');
  // 模擬室
  const sim=D.sim;
+ renderVwapFilter();
  // 模擬只能用前一天選股：清單基準日 >= 模擬日就不顯示同日回跑結果
  if(sim&&(sim.status==='not_started'||(D.screenDate&&sim.date&&D.screenDate>=sim.date))){
   $('#simPnl').textContent='尚未開始';$('#simTiles').innerHTML='';
@@ -491,9 +531,10 @@ function render(){
   const x=byCode[r.code]||{};const t=x.trade;
   const desc=x.error?'分時資料抓不到，未判定':
    t?`${t.dir==='long'?'做多':'做空'} ${t.entryTime} @${fmt(t.entry)} → ${t.exitTime} @${fmt(t.exit)}（${t.reason}）`:'未觸發';
+  const fNote=(x.filteredCount?`・均線過濾被擋 ${x.filteredCount} 次`:'');
   return `<div class="stock"><div class="stock-head">
    <div><span class="stock-name">${r.name}</span> <span class="stock-code">${r.code}</span>
-   <div class="trade-desc">${desc}</div></div>
+   <div class="trade-desc">${desc}${fNote}</div></div>
    ${t?`<div class="stock-price ${t.pnl>=0?'up':'down'}">${t.pnl>=0?'+':''}${t.pnl.toLocaleString()}<span style="font-size:14px"> 元</span></div>`:''}
    </div></div>`}).join('');
 }
