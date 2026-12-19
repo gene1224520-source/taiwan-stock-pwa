@@ -9,7 +9,7 @@ fallback 期交所「期貨每日交易行情查詢」盤後報表與 OpenAPI Da
 
 選股 rows：每檔抓 Yahoo 日K重算 MA5/MA20、今日量與支撐/壓力
 （近20日成交量前3大大量K收盤價取上下最近者，缺席時近30日多次碰觸價補上；
-撐壓只選距基準價 ±6.5% 內（含邊界，超出設 null），產業別抓證交所/櫃買 OpenAPI 基本資料。
+撐壓只選距基準價 ±8% 內（含邊界，超出設 null），產業別抓證交所/櫃買 OpenAPI 基本資料。
 清單成員與基準價/screenDate 不動；抓不到日K的檔保留舊值。
 
 盤中趨勢 trend：Yahoo ^TWII 1分鐘K＋證交所 MI_5MINS 累積成交金額估算
@@ -279,7 +279,7 @@ def daily_bars(code, market):
     return out
 
 
-SR_MAX = 0.065  # 撐壓距基準價絕對值只選 ±6.5% 內（含邊界）
+SR_MAX = 0.08  # 撐壓距基準價絕對值只選 ±8% 內（含邊界）
 
 
 def sr_in_band(level, anchor):
@@ -295,7 +295,7 @@ def compute_sr(bars):
     大量K＝近20日（含最新日）成交量前3大日K，收盤價取基準上下最近者；
     缺席時近30日高低價位多次碰觸補上（1%內碰觸天數>=2，
     分數＝碰觸天數－距離%／5，取最高分）。
-    撐壓只選距基準價絕對值 ±6.5% 內（含邊界；超出不要），
+    撐壓只選距基準價絕對值 ±8% 內（含邊界；超出不要），
     候選在選的時候就套區間，被擋改找區間內其他候選；區間外設 null。
     """
     anchor = bars[-1]["c"]
@@ -668,7 +668,7 @@ def judge(row, bars):
         cum_pv += b["c"] * b["v"]; cum_v += b["v"]
         vwap[b["t"]] = cum_pv / cum_v if cum_v else b["c"]
     sup, res = row.get("support"), row.get("resistance")
-    base = row.get("price")  # ±6.5% 規則：區間外的撐壓不觸發
+    base = row.get("price")  # ±8% 規則：區間外的撐壓不觸發
     if base:
         if sup and not sr_in_band(sup, base):
             sup = None

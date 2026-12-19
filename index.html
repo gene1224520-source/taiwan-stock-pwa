@@ -170,7 +170,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
     <div class="summary-big" id="screenTitle">— 檔</div>
     <div class="tiles" id="screenTiles" style="margin-top:14px"></div>
     <div class="card-foot">「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。</div>
-    <details><summary>查看說明</summary><p>條件：MA5&gt;MA20、成交量佔股本&gt;5%、5 日均量&gt;8,000 張、股價&gt;50 元。支撐／壓力：近 20 日成交量前 3 大的大量 K 收盤價，取基準價上下最近者，缺席時以近 30 日多次碰觸價補上；撐壓只選距基準價 ±6.5% 內（含邊界，超出不要），區間外顯示沒有（模擬也不觸發）。距現價 % 以目前顯示價即時計算。清單為預置名單（標示基準日），現價與撐壓由後台定時更新寫入 data.json；尚無後台現價的檔顯示基準價。</p></details>
+    <details><summary>查看說明</summary><p>條件：MA5&gt;MA20、成交量佔股本&gt;5%、5 日均量&gt;8,000 張、股價&gt;50 元。支撐／壓力：近 20 日成交量前 3 大的大量 K 收盤價，取基準價上下最近者，缺席時以近 30 日多次碰觸價補上；撐壓只選距基準價 ±8% 內（含邊界，超出不要），區間外顯示沒有（模擬也不觸發）。距現價 % 以目前顯示價即時計算。清單為預置名單（標示基準日），現價與撐壓由後台定時更新寫入 data.json；尚無後台現價的檔顯示基準價。</p></details>
   </div>
   <div class="list-grid" id="screenList"></div>
 </section>
@@ -331,7 +331,7 @@ function renderVwapFilter(){
    ?'這些觸碰因進場價與 VWAP 位置或 VWAP 方向不符被擋下，不消耗該檔當日一筆額度；回到撐壓另一側再觸碰會重判。'
    :'今日尚無觸碰被均線方向過濾擋下。';
  }
- const rule='規則：做多觸支撐需進場價 >= VWAP 或在 VWAP 下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價 < VWAP，且 VWAP 低於 10 分鐘前。被擋不消耗一筆，須回到另一側再觸才重判。進場 09:25–10:30、撐壓 ±6.5%、前一天清單、停利 +2.5% 與碰均價線取賺較多者、停損 −2%、群益 2 折費用與證交稅 0.15% 不變。';
+ const rule='規則：做多觸支撐需進場價 >= VWAP 或在 VWAP 下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價 < VWAP，且 VWAP 低於 10 分鐘前。被擋不消耗一筆，須回到另一側再觸才重判。進場 09:25–10:30、撐壓 ±8%、前一天清單、停利 +2.5% 與碰均價線取賺較多者、停損 −2%、群益 2 折費用與證交稅 0.15% 不變。';
  const list=(filtered&&filtered.length)
   ?'被擋明細：'+filtered.map(x=>`${x.code||''}${x.name?' '+x.name:''} ${x.dir==='long'?'做多':'做空'} ${x.time||''} 觸價 ${fmt(x.touchPrice??x.entry)}、VWAP ${fmt(x.vwap)}（${x.reason||''}）`).join('；')+'。'
   :'';
@@ -451,9 +451,9 @@ function render(){
   `<div class="tile"><div class="t-label">資料更新</div><div class="t-value" style="font-size:15px">${upd||'尚未更新'}</div></div>`+
   `<div class="tile"><div class="t-label">篩選條件</div><div class="t-value" style="font-size:15px">MA5&gt;MA20 等</div></div>`;
  const srBox=(kind,level,meta,price,base)=>{
-  // ±6.5% 規則：距基準價絕對值超出就顯示沒有（後台未重算前也生效）
+  // ±8% 規則：距基準價絕對值超出就顯示沒有（後台未重算前也生效）
   const distBase=level!=null&&base>0?Math.abs(level/base-1):null;
-  const ok=distBase!=null&&distBase<=0.065+1e-9;
+  const ok=distBase!=null&&distBase<=0.08+1e-9;
   const cls=kind==='res'?'sr-res':'sr-sup';
   const name=kind==='res'?'壓力':'支撐';
   if(!ok)return `<div class="sr-box ${cls}"><b>${name}</b> 沒有${name}</div>`;
