@@ -126,7 +126,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
 <section id="tab-pre">
   <div class="card">
     <div class="verdict-top">
-      <div class="verdict-date" id="verdictDate">盤前綜合判讀</div>
+      <div class="verdict-date" id="verdictDate">下一交易日盤前判讀</div>
       <button class="refresh" id="refreshPre">重新讀取</button>
     </div>
     <div class="verdict-main">
@@ -372,18 +372,19 @@ function render(){
  const verdict=(bull+bear===0)?'資料不足':bull>bear?'偏開高':bear>bull?'偏開低':'多空分歧';
  const vEl=$('#verdict');vEl.textContent=verdict;
  vEl.className='verdict-word '+(verdict==='偏開高'?'v-up':verdict==='偏開低'?'v-down':verdict==='多空分歧'?'v-mix':'v-none');
- const dateStr=(D.updatedAt||D.screenDate||'').slice(0,10);
- let dateLabel='盤前綜合判讀';
- if(dateStr){const wd='日一二三四五六'[new Date(dateStr+'T00:00:00').getDay()];
-  dateLabel=`${dateStr}（週${wd}）盤前綜合判讀`;}
+ // 標題以資料基準日為準，不用擷取日：週末／假日擷取也不會變成「週六盤前」，
+ // 與網頁版一致標示為下一交易日盤前判讀。
+ const dataDate=(D.screenDate||(p.night&&p.night.date)||(p.nasdaq&&p.nasdaq.date)||'').slice(0,10);
+ const dateLabel=dataDate?`下一交易日盤前判讀（資料 ${dataDate}）`:'下一交易日盤前判讀';
  $('#verdictDate').textContent=dateLabel;
  const vp=$('#verdictPill');
  if(p.vix){vp.style.display='';vp.textContent=vixStatus;
   vp.className='pill '+(vixStatus==='波動大'?'pill-orange':'pill-gray');}
  else vp.style.display='none';
  const trialPart=p.trial?`試撮家數${trialStatus}`:'試撮抓不到・不計票';
+ const nightDate=p.night&&p.night.date?`（資料日 ${p.night.date}）`:'';
  const nightPart=!p.night?'台指期夜盤抓不到・不計票':
-  p.night.stale?'台指期夜盤已過期・不計票':`台指期夜盤${nightStatus}`;
+  p.night.stale?`台指期夜盤${nightDate}已過期・不計票`:`台指期夜盤${nightDate}${nightStatus}`;
  const vixPart=p.vix?(p.vix.price>20?'VIX 高於 20，波動大':'VIX 不高於 20，波動正常'):'VIX 抓不到';
  $('#verdictSummary').textContent=
   `美股${us}、${trialPart}、${nightPart}（偏多 ${bull}：偏空 ${bear}）；${vixPart}`;
@@ -437,7 +438,7 @@ function render(){
   const diff=n.diff!=null?`${signed(n.diff,0)}點・`:'';
   steps+=`<div class="card step">${stepHead('步驟四','台指期夜盤','夜盤收漲偏開高，收跌偏開低；只計目標歸屬日',nightStatus)}
    <div class="vix-row"><div class="big-num">${fmt(n.price,0)}</div>
-   <div class="vix-right"><div>${n.date}${n.time?' '+n.time.slice(0,5):''}</div>
+   <div class="vix-right"><div>資料日 ${n.date||'—'}${n.time?' '+n.time.slice(0,5):''}</div>
    <div class="${pctCls(n.pct)}" style="font-weight:700">${diff}${signed(n.pct)}%</div></div></div>
    <div class="muted small" style="margin-top:8px">${n.contract||''}${n.source?'・'+n.source:''}${n.stale?'・已過期，不計票':''}</div></div>`;
  }else{
