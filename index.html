@@ -41,7 +41,9 @@ nav button.active{background:linear-gradient(90deg,rgba(0,229,255,.22),rgba(255,
 .card-foot{color:var(--muted);font-size:13px;line-height:1.6;margin-top:14px}
 button.refresh{background:rgba(0,229,255,.08);color:var(--cyan);border:1px solid var(--cyan);border-radius:999px;padding:8px 18px;font-size:14px;font-family:inherit;font-weight:700;cursor:pointer;flex:none;box-shadow:0 0 10px rgba(0,229,255,.35)}
 button.refresh:active{background:rgba(0,229,255,.22)}
-select.sim-date{background:rgba(0,229,255,.08);color:var(--cyan);border:1px solid var(--cyan);border-radius:999px;padding:8px 14px;font-size:15px;font-family:inherit;font-weight:700}
+.sim-date-row{display:flex;flex-direction:column;align-items:stretch;gap:10px;min-width:0}
+.sim-date-row .summary-label{white-space:normal}
+select.sim-date{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;background:rgba(0,229,255,.08);color:var(--cyan);border:1px solid var(--cyan);border-radius:999px;padding:12px 40px 12px 16px;font-size:16px;font-family:inherit;font-weight:700;text-overflow:ellipsis}
 details{margin-top:12px}
 summary{display:inline-flex;align-items:center;gap:6px;background:rgba(255,45,120,.08);border:1px solid rgba(255,45,120,.5);color:#ff8fb8;border-radius:999px;padding:7px 16px;font-size:14px;font-weight:600;cursor:pointer;list-style:none}
 summary::-webkit-details-marker{display:none}
@@ -178,7 +180,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
 
 <section id="tab-sim" class="hidden">
   <div class="card">
-    <div class="verdict-top">
+    <div class="sim-date-row">
       <div class="summary-label">日期模擬（近 1 個月）</div>
       <select class="sim-date" id="simDateSel" aria-label="選擇模擬日期"></select>
     </div>
