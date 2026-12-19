@@ -22,6 +22,7 @@ historySims 保存近一個月所有交易日日期模擬（只讀試算，一�
 （不用 1分鐘K meta 的 chartPreviousClose，清晨跑會抓到錯誤昨收），
 抓不到 pct 寫 null。訊號抓不到寫 null 不計分。這是定時快照，不是即時行情。
 
+V3（2026-12-19 核准同步）：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、恰-3%可做），區間外觸碰被擋、不消耗額度；做空不變。日期模擬以 V3 重算並標 strategyVersion=v3，歷史正式結算不在此回算。
 均線方向過濾（VWAP direction filter）：做多觸支撐需進場價 >= VWAP 或在
 VWAP 下方 0.5% 內，且目前 VWAP 高於 10 分鐘前；做空觸壓力需進場價
 < VWAP，且目前 VWAP 低於 10 分鐘前。被擋觸碰不消耗當日一筆額度，
@@ -35,6 +36,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data.json")
 TPE = timezone(timedelta(hours=8))
 FEE, TAX = 0.000285, 0.0015  # 群益2折、當沖證交稅0.15%
+STRATEGY_VERSION = "v3"  # V3：做多支撐距基準 -5%<距離<=-3%
 
 
 def yahoo(symbol, range_="5d", interval="1d"):
@@ -702,7 +704,15 @@ def judge(row, bars):
             if cand:
                 direction, entry = cand
                 vw, vw10 = vwap[b["t"]], _vwap_10m_ago(vwap, b["t"])
-                ok, reason = vwap_filter(direction, entry, vw, vw10)
+                if direction == "long" and base:
+                    dist = round((entry - base) / base, 10)
+                    if not (-0.05 < dist <= -0.03):
+                        ok, reason = False, (f"V3做多支撐距基準{dist*100:.2f}%"
+                                             "不在-5%<距離≤-3%")
+                    else:
+                        ok, reason = vwap_filter(direction, entry, vw, vw10)
+                else:
+                    ok, reason = vwap_filter(direction, entry, vw, vw10)
                 if ok:
                     trade = {"dir": direction, "entry": entry,
                              "entryTime": b["t"]}
@@ -1020,7 +1030,7 @@ def simulate_day(sim_day, basis, rows):
                              "filteredCount": 0, "error": True})
     trades = [r["trade"] for r in sim_rows if r["trade"]]
     wins = sum(1 for t in trades if t["pnl"] > 0)
-    sim = {"date": sim_day, "screenDate": basis,
+    sim = {"date": sim_day, "screenDate": basis, "strategyVersion": STRATEGY_VERSION,
            "expectedScreenDate": basis, "status": "ok",
            "listRows": rows, "rows": sim_rows,
            "traded": len(trades), "wins": wins,
@@ -1033,7 +1043,7 @@ def simulate_day(sim_day, basis, rows):
 
 def stale_sim(sim_day, screen_date, expected):
     return {"date": sim_day, "screenDate": screen_date,
-            "expectedScreenDate": expected, "status": "stale_list",
+            "expectedScreenDate": expected, "status": "stale_list", "strategyVersion": STRATEGY_VERSION,
             "message": f"舊清單・不模擬：模擬日 {sim_day} 應使用前一交易日 "
                        f"{expected} 的清單，目前清單基準日 "
                        f"{screen_date or '不明'}，不顯示損益。",
@@ -1106,6 +1116,7 @@ def main():
         recent = [d for d in calendar if cutoff <= d <= sim_day]
         history = {h["date"]: h for h in data.get("historySims") or []
                    if h.get("status") == "ok"
+                   and h.get("strategyVersion") == STRATEGY_VERSION
                    and h.get("screenDate") == h.get("expectedScreenDate")}
         unavailable = {x["date"]: x
                        for x in data.get("historyUnavailable") or []
@@ -1217,6 +1228,7 @@ def main():
     # 近一個月日期模擬：保留既有、加入今日、逐次補缺（只讀試算）
     history = {h["date"]: h for h in data.get("historySims") or []
                if h.get("status") == "ok"
+               and h.get("strategyVersion") == STRATEGY_VERSION
                and h.get("screenDate") == h.get("expectedScreenDate")}
     if sim.get("status") == "ok":
         history[sim_day] = sim
@@ -1264,7 +1276,7 @@ def main():
                 f"（{len(latest_rows)} 檔，給下一交易日）；模擬 {sim_day} "
                 f"用前一交易日 {basis} 清單"
                 f"（{len(sim.get('listRows') or [])} 檔），撐壓只用基準日"
-                "以前日K、±8%內。舊清單不模擬。",
+                "以前日K、±8%內，V3做多支撐距-5%<距離≤-3%。舊清單不模擬。",
         "rows": latest_rows,
         "updatedAt": now.isoformat(timespec="seconds"),
         "preopen": preopen, "trend": trend, "quotes": quotes,

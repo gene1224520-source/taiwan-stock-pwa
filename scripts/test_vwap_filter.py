@@ -69,7 +69,7 @@ class JudgeSynthetic(unittest.TestCase):
     def test_long_filtered_then_retouch_passes_not_consumed(self):
         # 支撐 100.4：09:25 觸撐，位置合格但 VWAP 向下被擋；
         # 回到支撐上方後 09:36 再觸，VWAP 已轉上 -> 進場，證明不消耗。
-        row = {"price": 101.0, "support": 100.4, "resistance": None}
+        row = {"price": 104.0, "support": 100.4, "resistance": None}  # V3 距離-3.46%合格
         trade, filtered = ud.judge(row, bars([
             ("09:00", "09:14", 101.0, 100.8, 101.2),
             ("09:15", "09:24", 100.6, 100.5, 100.8),
@@ -124,6 +124,30 @@ class JudgeSynthetic(unittest.TestCase):
         self.assertEqual([f["time"] for f in filtered], ["09:25", "09:28"])
         self.assertTrue(all(f["dir"] == "short" for f in filtered))
         self.assertTrue(all("未低於VWAP" in f["reason"] for f in filtered))
+
+
+class V3LongSupportBand(unittest.TestCase):
+    def _run(self, support):
+        return ud.judge({"price": 100.0, "support": support, "resistance": None}, bars([
+            ("09:00", "09:24", support + 1, support + 0.8, support + 1.2),
+            ("09:25", "09:25", support + 0.1, support - 0.1, support + 0.3),
+            ("09:26", "09:30", support + 3, support + 2.8, support + 3.2),
+        ]))
+    def test_exact_minus3_allowed_by_v3(self):
+        trade, filtered = self._run(97.0)
+        self.assertTrue(all("V3" not in f["reason"] for f in filtered))
+    def test_exact_minus5_blocked(self):
+        trade, filtered = self._run(95.0)
+        self.assertIsNone(trade)
+        self.assertTrue(any("V3" in f["reason"] for f in filtered))
+    def test_too_close_blocked(self):
+        trade, filtered = self._run(98.0)
+        self.assertIsNone(trade)
+        self.assertTrue(any("V3" in f["reason"] for f in filtered))
+    def test_too_deep_blocked(self):
+        trade, filtered = self._run(94.0)
+        self.assertIsNone(trade)
+        self.assertTrue(any("V3" in f["reason"] for f in filtered))
 
 
 if __name__ == "__main__":
