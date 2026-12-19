@@ -179,6 +179,13 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
 <section id="tab-sim" class="hidden">
   <div class="card">
     <div class="verdict-top">
+      <div class="summary-label">日期模擬（近 1 個月）</div>
+      <select class="sim-date" id="simDateSel" aria-label="選擇模擬日期"></select>
+    </div>
+    <p class="filter-basis" id="simDateNote">預設顯示最近模擬日；選日期後下方損益、被擋次數與逐筆明細一起切換，只讀試算不覆寫正式紀錄。</p>
+  </div>
+  <div class="card">
+    <div class="verdict-top">
       <div class="summary-label" id="filterDate">均線方向過濾（VWAP）</div>
       <span class="pill pill-gray" id="filterPill">多空都做・順均線才進</span>
     </div>
@@ -189,7 +196,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
   <div class="card">
     <div class="verdict-top">
       <div class="summary-label" id="simTitle">模擬損益</div>
-      <span style="display:flex;gap:8px;flex-wrap:wrap"><select class="sim-date" id="simDateSel" aria-label="選擇模擬日期"></select><button class="refresh" id="runSim">重新讀取</button></span>
+      <button class="refresh" id="runSim">重新讀取</button>
     </div>
     <div class="summary-big" id="simPnl">— 元</div>
     <div class="tiles" id="simTiles" style="margin-top:14px"></div>
@@ -317,7 +324,7 @@ function renderVwapFilter(sim){
  sim=sim||{};
  const filtered=Array.isArray(sim.filtered)?sim.filtered:null;
  const count=sim.filteredCount!=null?sim.filteredCount:(filtered?filtered.length:null);
- $('#filterDate').textContent=`均線方向過濾（VWAP）${sim.date?'・'+sim.date:''}`;
+ $('#filterDate').textContent=`均線方向過濾（VWAP）${sim.date?'・'+sim.date:''}${sim.screenDate?'・基準 '+sim.screenDate:''}`;
  const word=$('#filterWord'),pill=$('#filterPill');
  if(count==null){
   word.textContent='尚無紀錄';word.className='filter-word orange';
@@ -332,7 +339,7 @@ function renderVwapFilter(sim){
  }
  const rule='規則：做多觸支撐需進場價 >= VWAP 或在 VWAP 下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價 < VWAP，且 VWAP 低於 10 分鐘前。被擋不消耗一筆，須回到另一側再觸才重判。進場 09:25–10:30、撐壓 ±8%、恰好前一交易日清單（舊清單不模擬）、停利 +2.5% 與碰均價線取賺較多者、停損 −2%、群益 2 折費用與證交稅 0.15% 不變。';
  const list=(filtered&&filtered.length)
-  ?'被擋明細：'+filtered.map(x=>`${x.code||''}${x.name?' '+x.name:''} ${x.dir==='long'?'做多':'做空'} ${x.time||''} 觸價 ${fmt(x.touchPrice??x.entry)}、VWAP ${fmt(x.vwap)}（${x.reason||''}）`).join('；')+'。'
+  ?'被擋明細：'+filtered.map(x=>`${x.code||''}${x.name?' '+x.name:''} ${x.dir==='long'?'做多':'做空'} ${x.time||''} 觸價 ${fmt(x.touchPrice??x.price??x.entry)}、VWAP ${fmt(x.vwap)}（${x.reason||''}）`).join('；')+'。'
   :'';
  $('#filterDetail').textContent=rule+list;
 }
@@ -490,12 +497,15 @@ function render(){
  allSims.sort((a,b)=>b.date.localeCompare(a.date));
  const sel=$('#simDateSel');
  const prevSel=sel.value;
- sel.innerHTML=allSims.map(x=>`<option value="${x.date}">${x.date} 模擬</option>`).join('');
- if(prevSel&&seenDates.has(prevSel))sel.value=prevSel;
+ sel.innerHTML=allSims.map(x=>`<option value="${x.date}">${x.date} 模擬（基準 ${x.screenDate||'—'}）</option>`).join('');
+ const latestValid=allSims.find(x=>simValid(x))||allSims[0];
+ sel.value=(prevSel&&seenDates.has(prevSel))?prevSel:(latestValid?latestValid.date:'');
  sel.onchange=()=>render();
- const sim=allSims.find(x=>x.date===sel.value)||D.sim;
+ const sim=allSims.find(x=>x.date===sel.value)||latestValid||D.sim;
+ const nextNote=D.screenDate?`下一交易日清單另計：基準 ${D.screenDate}・${(D.rows||[]).length} 檔（選股清單頁），不拿來模擬已過的日期。`:'';
+ $('#simDateNote').textContent=`預設顯示最近模擬日${latestValid?' '+latestValid.date:''}；選日期後下方損益、被擋次數與逐筆明細一起切換，只讀試算不覆寫正式紀錄。${nextNote}`;
  renderVwapFilter(simValid(sim)?sim:{date:sim&&sim.date,filtered:null,filteredCount:null});
- $('#simTitle').textContent=sim&&sim.date?`${sim.date} 模擬損益`:'模擬損益';
+ $('#simTitle').textContent=sim&&sim.date?`${sim.date} 模擬損益${latestValid&&sim.date===latestValid.date?'（最近模擬日）':''}`:'模擬損益';
  if(!sim){
   $('#simPnl').textContent='尚無結果';$('#simTiles').innerHTML='';
   $('#simFoot').textContent='尚無後台模擬結果。';
@@ -520,9 +530,9 @@ function render(){
   `<div class="tile"><div class="t-label">勝 / 敗</div><div class="t-value"><span class="up">${sim.wins} 勝</span>・<span class="down">${sim.losses} 敗</span></div></div>`+
   `<div class="tile"><div class="t-label">勝率</div><div class="t-value">${sim.winRate==null?'—':sim.winRate+'%'}</div></div>`+
   `<div class="tile"><div class="t-label">觸發</div><div class="t-value">${sim.traded} 筆</div></div>`+
-  `<div class="tile"><div class="t-label">清單基準日（給下一交易日）</div><div class="t-value" style="font-size:15px">${simBasis}・${listRows.length} 檔</div></div>`;
+  `<div class="tile"><div class="t-label">清單基準日（前一交易日）</div><div class="t-value" style="font-size:15px">${simBasis}・${listRows.length} 檔</div></div>`;
  $('#simFoot').textContent=
-  `${sim.failed?`${sim.failed} 檔抓不到未判定・`:''}模擬日 ${sim.date}・清單基準日 ${simBasis}（前一交易日）・撐壓只用基準日以前日K、±8%內${upd?`・資料更新 ${upd}（台北時間）`:''}・後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲），近一個月日期模擬由後台逐次補齊。「重新讀取」只是重讀後台最新一份。`;
+  `${sim.failed?`${sim.failed} 檔抓不到未判定・`:''}模擬日 ${sim.date}・清單基準日 ${simBasis}（前一交易日）・撐壓只用基準日以前日K、±8%內${upd?`・資料更新 ${upd}（台北時間）`:''}・後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲），近一個月日期模擬由後台逐次補齊。下一交易日清單基準 ${D.screenDate||'—'}・${(D.rows||[]).length} 檔另在選股清單頁。「重新讀取」只是重讀後台最新一份。`;
  const byCode={};(sim.rows||[]).forEach(x=>byCode[x.code]=x);
  $('#simList').innerHTML=listRows.map(r=>{
   const x=byCode[r.code]||{};const t=x.trade;
@@ -553,7 +563,13 @@ $('#refreshTrend').onclick=e=>refresh(e.target,'重新讀取');
 $('#refreshQuotes').onclick=e=>refresh(e.target,'重新讀取');
 $('#runSim').onclick=e=>refresh(e.target,'重新讀取');
 load().catch(()=>{$('#verdict').textContent='data.json 載入失敗'});
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator){
+ const hadController=!!navigator.serviceWorker.controller;
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{
+  if(hadController&&!sessionStorage.getItem('sw-reloaded')){sessionStorage.setItem('sw-reloaded','1');location.reload()}
+ });
+ navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{});
+}
 </script>
 </body>
 </html>
