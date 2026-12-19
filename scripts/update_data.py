@@ -7,10 +7,14 @@ fallback 期交所「期貨每日交易行情查詢」盤後報表與 OpenAPI Da
 夜盤日期驗證：只計目標歸屬日（15:00後=今天、其餘=昨天，週末推回週五），
 其他日期標 stale 已過期不計票。抓不到寫 null，不編數字。
 
-選股 rows：每檔抓 Yahoo 日K重算 MA5/MA20、今日量與支撐/壓力
-（近20日成交量前3大大量K收盤價取上下最近者，缺席時近30日多次碰觸價補上；
-撐壓只選距基準價 ±8% 內（含邊界，超出設 null），產業別抓證交所/櫃買 OpenAPI 基本資料。
-清單成員與基準價/screenDate 不動；抓不到日K的檔保留舊值。
+選股與模擬（2026-12-19 規則）：後台自己抓證交所/櫃買收盤與公司基本資料
+全市場篩選（MA5>MA20、量佔股本>5%、5日均量>8,000張、股價>50）。
+標的與撐壓只能用模擬日前一交易日（含）以前的日K：模擬 12/16 就只能用
+12/15 以前，清單基準日必須恰好是模擬日前一交易日，更早的舊清單不模擬、
+標 stale_list 且不顯示損益。撐壓近20日大量K前3/近30日多次碰觸、
+只選距基準價 ±8% 內（含邊界）。root rows 是最新收盤基準清單（給下一
+交易日），sim.listRows 是模擬日用的前一交易日清單，兩者分開不互相污染。
+historySims 保存近一個月日期模擬（只讀試算，後台逐次補齊），不覆寫正式。
 
 盤中趨勢 trend：Yahoo ^TWII 1分鐘K＋證交所 MI_5MINS 累積成交金額估算
 均價線VWAP與量能速率、MI_INDEX 上市漲跌家數、期交所 MIS 台指期價差；
@@ -267,7 +271,7 @@ INDUSTRY_NAMES = {  # 證交所/櫃買產業別代碼表（官方分類碼）
 
 def daily_bars(code, market):
     sym = code + (".TWO" if market == "上櫃" else ".TW")
-    r = yahoo(sym, "3mo", "1d")
+    r = yahoo(sym, "6mo", "1d")
     q = r["indicators"]["quote"][0]
     out = []
     for i, ts in enumerate(r["timestamp"]):
@@ -316,15 +320,11 @@ def compute_sr(bars):
             levels[side] = (b["c"], {"date": b["date"],
                                      "volLots": round(b["v"] / 1000),
                                      "source": "volume"})
-    if len(levels) < 2:  # 多次碰觸補缺席側
-        w = bars[-30:]
-        prices = sorted({b["h"] for b in w} | {b["l"] for b in w})
-
-        def touch_days(level):
-            return [b for b in w
-                    if abs(b["h"] - level) / level <= 0.01
-                    or abs(b["l"] - level) / level <= 0.01]
-
+    if len(levels) < 2:  # 多次碰觸補缺席側（近30日不含基準日，與空間口徑一致）
+        w = bars[-31:-1] if len(bars) > 31 else bars[:-1]
+        prices = sorted({b["h"] for b in w} | {b["l"] for b in w}
+                        | {b["c"] for b in w})
+        avg_vol = (sum(b["v"] for b in w) / len(w)) if w else 0
         for side in ("resistance", "support"):
             if side in levels:
                 continue
@@ -336,17 +336,27 @@ def compute_sr(bars):
                 if side == "support" and not (lv < anchor
                                               and sr_in_band(lv, anchor)):
                     continue
-                days = touch_days(lv)
+                days = [b for b in w
+                        if abs(b["h"] - lv) / lv <= 0.015
+                        or abs(b["l"] - lv) / lv <= 0.015
+                        or abs(b["c"] - lv) / lv <= 0.015]
                 if len(days) < 2:
                     continue
-                score = len(days) - abs(lv / anchor - 1) * 20
+                touch_vol = sum(b["v"] for b in days)
+                extreme = sum(1 for b in days
+                              if abs((b["h"] if side == "support"
+                                      else b["l"]) - lv) / lv <= 0.015)
+                score = (len(days)
+                         + (touch_vol / avg_vol if avg_vol else 0)
+                         + extreme * 0.5
+                         - abs(lv / anchor - 1) * 20)
                 key = (score, -abs(lv - anchor))
                 if best is None or key > best[0]:
-                    best = (key, lv, days)
+                    best = (key, lv, days, touch_vol)
             if best:
-                _, lv, days = best
+                _, lv, days, touch_vol = best
                 levels[side] = (lv, {"date": days[-1]["date"],
-                                     "volLots": round(days[-1]["v"] / 1000),
+                                     "volLots": round(touch_vol / 1000),
                                      "source": "touch", "touches": len(days)})
     for side in ("resistance", "support"):
         lv, meta = levels.get(side, (None, None))
@@ -737,16 +747,310 @@ def judge(row, bars):
         return trade, filtered
     return None, filtered
 
+# ---------- 全市場選股（恰好基準日以前資料） ----------
+def fetch_json(url, timeout=40, retries=3):
+    last = None
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={
+                "User-Agent": "Mozilla/5.0", "Accept": "application/json",
+                "Referer": "https://www.tpex.org.tw/"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.load(r)
+        except Exception as e:
+            last = e
+            if i < retries - 1:
+                time.sleep(5)
+    raise last
+
+
+def trading_calendar():
+    """^TWII 日K交易日曆（實際交易日，含休市跳過）。"""
+    r = yahoo("^TWII", "6mo", "1d")
+    days = []
+    for ts in r.get("timestamp") or []:
+        days.append(datetime.fromtimestamp(ts, TPE).strftime("%Y-%m-%d"))
+    return sorted(set(days))
+
+
+def prev_trading_day(calendar, day):
+    prev = [d for d in calendar if d < day]
+    return prev[-1] if prev else None
+
+
+def latest_completed_day(calendar, now):
+    today = now.strftime("%Y-%m-%d")
+    done = [d for d in calendar if d < today
+            or (d == today and now.hour >= 15)]
+    return done[-1] if done else None
+
+
+_UNIVERSE = None
+
+
+def company_universe():
+    """上市+上櫃普通股：代號/簡稱/市場/產業/已發行普通股數。"""
+    global _UNIVERSE
+    if _UNIVERSE is not None:
+        return _UNIVERSE
+    out = {}
+    try:
+        for x in fetch_json("https://openapi.twse.com.tw/v1/opendata/t187ap03_L"):
+            code = str(x.get("公司代號", "")).strip()
+            issued = _num(x.get("已發行普通股數或TDR原股發行股數"))
+            if re.fullmatch(r"[1-9]\d{3}", code) and issued:
+                out[code] = {"code": code,
+                             "name": str(x.get("公司簡稱") or code).strip(),
+                             "market": "上市", "issued": issued,
+                             "industry": INDUSTRY_NAMES.get(
+                                 str(x.get("產業別", "")).strip())}
+    except Exception as e:
+        print(f"TWSE universe failed: {e}", file=sys.stderr)
+    try:
+        for x in fetch_json(
+                "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O"):
+            code = str(x.get("SecuritiesCompanyCode", "")).strip()
+            issued = _num(x.get("IssueShares"))
+            if re.fullmatch(r"[1-9]\d{3}", code) and issued and code not in out:
+                out[code] = {"code": code,
+                             "name": str(x.get("CompanyAbbreviation")
+                                         or code).strip(),
+                             "market": "上櫃", "issued": issued,
+                             "industry": INDUSTRY_NAMES.get(
+                                 str(x.get("SecuritiesIndustryCode", ""))
+                                 .strip())}
+    except Exception as e:
+        print(f"TPEx universe failed: {e}", file=sys.stderr)
+    _UNIVERSE = out
+    return out
+
+
+def exchange_daily(basis):
+    """基準日證交所/櫃買收盤行情：code -> close/volume/changePct。"""
+    out = {}
+    ymd = basis.replace("-", "")
+    try:
+        d = fetch_json("https://www.twse.com.tw/exchangeReport/MI_INDEX"
+                       f"?response=json&type=ALLBUT0999&date={ymd}")
+        for table in d.get("tables") or []:
+            if "每日收盤行情" not in (table.get("title") or ""):
+                continue
+            for row in table.get("data") or []:
+                close, vol = _num(row[8]), _num(row[2])
+                diff = _num(row[10])
+                if close and vol is not None:
+                    if str(row[9]).strip() == "-":
+                        diff = -abs(diff) if diff is not None else None
+                    prev = close - diff if diff is not None else None
+                    out[str(row[0]).strip()] = {
+                        "close": close, "volume": vol,
+                        "changePct": round(diff / prev * 100, 2)
+                        if prev else None}
+    except Exception as e:
+        print(f"TWSE daily {basis} failed: {e}", file=sys.stderr)
+    try:
+        y, m, dd = basis.split("-")
+        roc = f"{int(y) - 1911}/{m}/{dd}"
+        d = fetch_json("https://www.tpex.org.tw/web/stock/aftertrading/"
+                       "otc_quotes_no1430/stk_wn1430_result.php"
+                       f"?l=zh-tw&o=json&d={roc}&se=EW&s=0,asc,0")
+        if d.get("date") != ymd:
+            raise ValueError(f"TPEx date {d.get('date')} != {ymd}")
+        for row in (d.get("tables") or [{}])[0].get("data") or []:
+            close, vol, diff = _num(row[2]), _num(row[7]), _num(row[3])
+            if close and vol is not None:
+                prev = close - diff if diff is not None else None
+                out[str(row[0]).strip()] = {
+                    "close": close, "volume": vol,
+                    "changePct": round(diff / prev * 100, 2) if prev else None}
+    except Exception as e:
+        print(f"TPEx daily {basis} failed: {e}", file=sys.stderr)
+    return out
+
+
+_BARS_CACHE = {}
+_EXCHANGE_CACHE = {}
+_CALENDAR = None
+
+
+def cached_calendar():
+    global _CALENDAR
+    if _CALENDAR is None:
+        _CALENDAR = trading_calendar()
+    return _CALENDAR
+
+
+def cached_exchange_daily(basis):
+    if basis not in _EXCHANGE_CACHE:
+        _EXCHANGE_CACHE[basis] = exchange_daily(basis)
+    return _EXCHANGE_CACHE[basis]
+
+
+def screen_as_of(basis):
+    """以基準日收盤篩選；日K一律截斷至基準日（含），不偷看之後。
+
+    條件：MA5>MA20、基準日量佔股本>5%、5日均量>8,000張、股價>50。
+    先用交易所收盤/量預篩（量比>4.5%容來源差），再以 Yahoo 日K
+    （截斷至基準日）算均線/均量/量比/撐壓定案。
+    """
+    universe = company_universe()
+    daily = cached_exchange_daily(basis)
+    # 5日均量/量比用交易所成交量（含盤後定價與零股，與空間口徑一致）
+    cal = [d for d in cached_calendar() if d <= basis][-5:]
+    daily5 = [cached_exchange_daily(d) for d in cal]
+    if len(universe) < 1500 or len(daily) < 1500:
+        # 任一市場抓不到就整批不算，避免缺上櫃/上市的錯誤清單
+        raise RuntimeError(f"screen {basis}: universe {len(universe)} "
+                           f"daily {len(daily)} incomplete")
+    cands = []
+    for code, co in universe.items():
+        q = daily.get(code)
+        if not q or q["close"] <= 50:
+            continue
+        if q["volume"] / co["issued"] * 100 > 4.5:
+            cands.append((code, co, q))
+    rows = []
+    for code, co, q in sorted(cands):
+        try:
+            if code not in _BARS_CACHE:
+                _BARS_CACHE[code] = daily_bars(code, co["market"])
+            bars = [b for b in _BARS_CACHE[code] if b["date"] <= basis]
+            if len(bars) < 31 or bars[-1]["date"] != basis:
+                continue
+            closes = [b["c"] for b in bars]
+            ma5 = sum(closes[-5:]) / 5
+            ma20 = sum(closes[-20:]) / 20
+            ex_vols = [(dd.get(code) or {}).get("volume") for dd in daily5]
+            if all(v is not None for v in ex_vols) and len(ex_vols) == 5:
+                avg_vol = sum(ex_vols) / 5 / 1000
+                vol_ratio = ex_vols[-1] / co["issued"] * 100
+            else:
+                avg_vol = sum(b["v"] for b in bars[-5:]) / 5 / 1000
+                vol_ratio = bars[-1]["v"] / co["issued"] * 100
+            if not (ma5 > ma20 and vol_ratio > 5 and avg_vol > 8000
+                    and bars[-1]["c"] > 50):
+                continue
+            row = {"code": code, "name": co["name"], "market": co["market"],
+                   "industry": co.get("industry"),
+                   "price": bars[-1]["c"],
+                   "changePct": q.get("changePct"),
+                   "avgVolLots": round(avg_vol),
+                   "volRatioPct": round(vol_ratio, 2)}
+            row.update(compute_sr(bars))
+            rows.append(row)
+        except Exception as e:
+            print(f"screen {basis} {code} failed: {e}", file=sys.stderr)
+    rows.sort(key=lambda r: -r["volRatioPct"])
+    print(f"screen {basis}: universe {len(universe)} cands {len(cands)} "
+          f"rows {len(rows)}")
+    return rows
+
+
+def bars_1m_on(code, market, day):
+    sym = code + (".TWO" if market == "上櫃" else ".TW")
+    d0 = datetime.fromisoformat(day).replace(tzinfo=TPE)
+    p1, p2 = int(d0.timestamp()), int(d0.timestamp()) + 86400
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+           + urllib.parse.quote(sym)
+           + f"?period1={p1}&period2={p2}&interval=1m")
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        res = json.load(r)["chart"]["result"][0]
+    q = res["indicators"]["quote"][0]
+    out = []
+    for i, ts in enumerate(res.get("timestamp") or []):
+        if q["close"][i] is None or q["high"][i] is None \
+                or q["low"][i] is None:
+            continue
+        d = datetime.fromtimestamp(ts, TPE)
+        if d.strftime("%Y-%m-%d") != day:
+            continue
+        out.append({"t": d.strftime("%H:%M"), "h": q["high"][i],
+                    "l": q["low"][i], "c": q["close"][i],
+                    "v": q["volume"][i] or 0})
+    return [b for b in out if "09:00" <= b["t"] <= "13:30"]
+
+
+def simulate_day(sim_day, basis, rows):
+    """模擬日判定：清單基準必須恰好前一交易日（basis 由呼叫端以
+    交易日曆算出並傳入，screen_as_of 已截斷日K至 basis）。"""
+    sim_rows, filtered_all, quotes, failed = [], [], {}, 0
+    for row in rows:
+        try:
+            bars = bars_1m_on(row["code"], row["market"], sim_day)
+            if not bars:
+                raise ValueError("no 1m bars")
+            quotes[row["code"]] = {"price": bars[-1]["c"],
+                                   "time": bars[-1]["t"], "date": sim_day}
+            trade, filtered = judge(row, bars)
+            sim_rows.append({"code": row["code"], "name": row["name"],
+                             "trade": trade, "filtered": filtered,
+                             "filteredCount": len(filtered)})
+            filtered_all.extend({"code": row["code"], "name": row["name"],
+                                 **f} for f in filtered)
+        except Exception as e:
+            failed += 1
+            print(f"sim {sim_day} {row['code']} failed: {e}",
+                  file=sys.stderr)
+            sim_rows.append({"code": row["code"], "name": row["name"],
+                             "trade": None, "filtered": [],
+                             "filteredCount": 0, "error": True})
+    trades = [r["trade"] for r in sim_rows if r["trade"]]
+    wins = sum(1 for t in trades if t["pnl"] > 0)
+    sim = {"date": sim_day, "screenDate": basis,
+           "expectedScreenDate": basis, "status": "ok",
+           "listRows": rows, "rows": sim_rows,
+           "traded": len(trades), "wins": wins,
+           "losses": len(trades) - wins,
+           "winRate": round(wins / len(trades) * 100, 1) if trades else None,
+           "pnl": sum(t["pnl"] for t in trades), "failed": failed,
+           "filtered": filtered_all, "filteredCount": len(filtered_all)}
+    return sim, quotes
+
+
+def stale_sim(sim_day, screen_date, expected):
+    return {"date": sim_day, "screenDate": screen_date,
+            "expectedScreenDate": expected, "status": "stale_list",
+            "message": f"舊清單・不模擬：模擬日 {sim_day} 應使用前一交易日 "
+                       f"{expected} 的清單，目前清單基準日 "
+                       f"{screen_date or '不明'}，不顯示損益。",
+            "listRows": [], "rows": [], "traded": 0, "wins": 0,
+            "losses": 0, "winRate": None, "pnl": 0, "failed": 0,
+            "filtered": [], "filteredCount": 0}
+
+
 def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sim-date", help="只試算該模擬日並印出，不寫 data.json")
+    ap.add_argument("--backfill", type=int, default=2,
+                    help="每次補齊近一個月日期模擬的最多天數")
+    args = ap.parse_args()
+    now = datetime.now(TPE)
+    calendar = trading_calendar()
+    if args.sim_date:
+        basis = prev_trading_day(calendar, args.sim_date)
+        rows = screen_as_of(basis)
+        sim, _ = simulate_day(args.sim_date, basis, rows)
+        print(json.dumps({k: sim[k] for k in
+                          ("date", "screenDate", "expectedScreenDate",
+                           "traded", "wins", "losses", "winRate", "pnl",
+                           "filteredCount", "failed")},
+                         ensure_ascii=False))
+        print("list", len(rows), [r["code"] for r in rows])
+        for r in sim["rows"]:
+            if r["trade"]:
+                print(r["code"], r["name"], r["trade"])
+        return
     with open(DATA, encoding="utf-8") as f:
         data = json.load(f)
-    now = datetime.now(TPE)
     preopen, got = {}, []
     for key, sym in [("nasdaq", "^IXIC"), ("dow", "^DJI"), ("vix", "^VIX")]:
         try:
             preopen[key] = daily(sym); got.append(key)
         except Exception as e:
-            preopen[key] = None; print(f"preopen {key} failed: {e}", file=sys.stderr)
+            preopen[key] = None
+            print(f"preopen {key} failed: {e}", file=sys.stderr)
     try:
         preopen["night"] = night(now)
         if preopen["night"]:
@@ -754,81 +1058,101 @@ def main():
     except Exception as e:
         preopen["night"] = None
         print(f"preopen night failed: {e}", file=sys.stderr)
-    preopen["trial"] = None   # 試撮家數公開來源抓不到，誠實標示
-    enrich_rows(data)  # 先重算撐壓/MA/今日量/產業別，模擬用新撐壓判定
-    quotes, sim_rows, sim_day, failed = {}, [], None, 0
-    bars_by_code = {}
-    for row in data["rows"]:
+    preopen["trial"] = None
+    # 模擬日：今天是交易日（日曆含今天或平日盤中）用今天，
+    # 週末/休市用最近交易日；基準恰好前一交易日。
+    today = now.strftime("%Y-%m-%d")
+    if today in calendar or (now.weekday() < 5 and now.hour >= 8
+                             and latest_completed_day(calendar, now)
+                             and prev_trading_day(calendar, today)
+                             == latest_completed_day(calendar, now)):
+        sim_day = today
+    else:
+        sim_day = latest_completed_day(calendar, now)
+    basis = prev_trading_day(calendar, sim_day)
+    latest_basis = latest_completed_day(calendar, now)
+    # 盤前（08:40）latest_basis=basis；盤後 latest_basis=sim_day（明日清單）
+    if latest_basis and latest_basis < basis:
+        latest_basis = basis
+    quotes = {}
+    try:
+        sim_rows_list = screen_as_of(basis)
+        sim, quotes = simulate_day(sim_day, basis, sim_rows_list)
+    except Exception as e:
+        print(f"sim screen failed: {e}", file=sys.stderr)
+        sim = stale_sim(sim_day, data.get("screenDate"), basis)
+    try:
+        if latest_basis == basis:
+            latest_rows = sim.get("listRows") or screen_as_of(latest_basis)
+        else:
+            latest_rows = screen_as_of(latest_basis)
+    except Exception as e:
+        print(f"latest screen failed: {e}", file=sys.stderr)
+        latest_rows, latest_basis = data.get("rows") or [], \
+            data.get("screenDate")
+    # 最新清單現價（與模擬清單聯集，模擬日 1分K最後價）
+    for row in latest_rows:
+        if row["code"] in quotes:
+            continue
         try:
-            day, bars = bars_1m(row["code"], row["market"])
-            if not bars:
-                raise ValueError("no bars")
-            sim_day = max(sim_day or day, day)
-            quotes[row["code"]] = {"price": bars[-1]["c"], "time": bars[-1]["t"], "date": day}
-            bars_by_code[row["code"]] = (day, bars)
+            bars = bars_1m_on(row["code"], row["market"], sim_day)
+            if bars:
+                quotes[row["code"]] = {"price": bars[-1]["c"],
+                                       "time": bars[-1]["t"],
+                                       "date": sim_day}
+        except Exception:
+            pass
+    # 近一個月日期模擬：保留既有、加入今日、逐次補缺（只讀試算）
+    history = {h["date"]: h for h in data.get("historySims") or []
+               if h.get("status") == "ok"
+               and h.get("screenDate") == h.get("expectedScreenDate")}
+    if sim.get("status") == "ok":
+        history[sim_day] = sim
+    # Yahoo 1分K約只保留30天：窗口外不補（避免整批422），先補最近日期
+    cutoff = (now.date() - timedelta(days=29)).isoformat()
+    recent = [d for d in calendar if cutoff <= d <= sim_day][-22:]
+    missing = [d for d in reversed(recent) if d not in history]
+    for day in missing[:max(args.backfill, 0)]:
+        try:
+            b = prev_trading_day(calendar, day)
+            h, _ = simulate_day(day, b, screen_as_of(b))
+            if h["failed"] >= len(h["listRows"]):
+                print(f"backfill {day}: all 1m failed, skip")
+                continue
+            history[day] = h
+            print(f"backfill {day} basis {b} pnl {h['pnl']}")
         except Exception as e:
-            failed += 1
-            bars_by_code[row["code"]] = (None, None)
-            print(f"{row['code']} failed: {e}", file=sys.stderr)
-    # 模擬只能用前一交易日收盤算出的清單：screenDate 必須 < 模擬日，
-    # 同日清單不得回跑同日（那是給下一交易日用的名單）。
-    screen_date = data.get("screenDate")
-    sim_eligible = bool(screen_date and sim_day and screen_date < sim_day)
-    # 清掉舊版方向欄位（已取消，不保留）
-    data.pop("directionFilter", None)
-    data.pop("directionFilters", None)
-    filtered_all = []
-    if sim_eligible:
-        for row in data["rows"]:
-            day, bars = bars_by_code[row["code"]]
-            if bars and day == sim_day:
-                trade, filtered = judge(row, bars)
-                sim_rows.append({"code": row["code"], "trade": trade,
-                                 "filtered": filtered,
-                                 "filteredCount": len(filtered)})
-                filtered_all.extend(
-                    {"code": row["code"], "name": row.get("name"), **f}
-                    for f in filtered)
-            else:
-                sim_rows.append({"code": row["code"], "trade": None,
-                                 "filtered": [], "filteredCount": 0,
-                                 "error": True})
-    trades = [r["trade"] for r in sim_rows if r["trade"]]
-    wins = sum(1 for t in trades if t["pnl"] > 0)
+            print(f"backfill {day} failed: {e}", file=sys.stderr)
+    history_sims = [history[d] for d in sorted(history, reverse=True)
+                    if d in recent]
     try:
         trend = compute_trend(now)
     except Exception as e:
         trend = None
         print(f"trend failed: {e}", file=sys.stderr)
+    data.pop("directionFilter", None)
+    data.pop("directionFilters", None)
     data.update({
+        "screenDate": latest_basis,
+        "computedAt": now.isoformat(timespec="seconds"),
+        "note": f"後台自抓全市場篩選：最新清單基準日 {latest_basis}"
+                f"（{len(latest_rows)} 檔，給下一交易日）；模擬 {sim_day} "
+                f"用前一交易日 {basis} 清單"
+                f"（{len(sim.get('listRows') or [])} 檔），撐壓只用基準日"
+                "以前日K、±8%內。舊清單不模擬。",
+        "rows": latest_rows,
         "updatedAt": now.isoformat(timespec="seconds"),
-        "preopen": preopen,
-        "trend": trend,
-        "quotes": quotes,
-        "sim": ({"date": sim_day, "screenDate": screen_date, "status": "ok",
-                 "rows": sim_rows, "traded": len(trades),
-                 "wins": wins, "losses": len(trades) - wins,
-                 "winRate": round(wins / len(trades) * 100, 1) if trades else None,
-                 "pnl": sum(t["pnl"] for t in trades), "failed": failed,
-                 "filtered": filtered_all,
-                 "filteredCount": len(filtered_all)}
-                if sim_eligible else
-                {"date": sim_day, "screenDate": screen_date,
-                 "status": "not_started",
-                 "message": "模擬尚未開始：清單是給下一交易日用的，"
-                            "只能用前一天選股操作，不回跑同日。",
-                 "rows": [], "traded": 0, "wins": 0, "losses": 0,
-                 "winRate": None, "pnl": 0, "failed": failed,
-                 "filtered": [], "filteredCount": 0}),
+        "preopen": preopen, "trend": trend, "quotes": quotes,
+        "sim": sim, "historySims": history_sims,
     })
     with open(DATA, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"preopen got: {got}; quotes: {len(quotes)}/{len(data['rows'])}; "
-          f"vwap-filtered {len(filtered_all)}; "
-          f"sim date {sim_day} traded {len(trades)} pnl {data['sim']['pnl']} failed {failed}; "
-          f"trend {trend['light'] if trend else None} "
-          f"score {trend['score'] if trend else None} "
-          f"signals {[k for k, v in (trend or {}).get('signals', {}).items() if v]}")
+    print(f"preopen got: {got}; sim {sim_day} basis {basis} "
+          f"status {sim['status']} pnl {sim['pnl']} "
+          f"traded {sim['traded']} filtered {sim['filteredCount']}; "
+          f"latest list {latest_basis} {len(latest_rows)} rows; "
+          f"historySims {len(history_sims)} days; "
+          f"trend {trend['light'] if trend else None}")
 
 
 if __name__ == "__main__":
