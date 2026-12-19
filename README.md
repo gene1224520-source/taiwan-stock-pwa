@@ -36,4 +36,4 @@ python3 -m http.server 8000
 
 ## 後台自動更新（GitHub Actions）
 
-瀏覽器直連 TWSE/Yahoo 會被 CORS 擋，改由 `.github/workflows/update-data.yml` 在交易日台北時間 08:40 / 09:30 / 10:30 / 13:35 / 15:20（GitHub cron 為 UTC 且可能延遲）跑 `scripts/update_data.py`（標準庫、無 API Key），抓美股/VIX、全市場篩選前一交易日清單與最新清單、1 分鐘 K 判定模擬、逐次補齊近一個月日期模擬，寫回 `data.json` 並 commit。頁面只讀 `data.json`，更新按鈕重新讀取（cache-bust）。也可在 repo 的 Actions 頁面手動 Run workflow。台指期夜盤優先抓期交所 MIS 盤後行情（getQuoteList MarketType=1、TX 近月，常回 520 會重試），fallback 期交所盤後報表/OpenAPI 盤後列；只計目標歸屬日，舊資料標已過期不計票，抓不到寫 null；試撮公開來源抓不到，標示不計票；root `rows` 是最新收盤基準清單（給下一交易日），`sim.listRows` 是模擬日用的前一交易日清單，兩者分開；舊清單標 `stale_list` 不顯示損益。
+瀏覽器直連 TWSE/Yahoo 會被 CORS 擋，改由 `.github/workflows/update-data.yml` 在交易日台北時間 08:40 / 09:30 / 10:30 / 13:35 / 15:20（GitHub cron 為 UTC 且可能延遲）跑 `scripts/update_data.py`（標準庫、無 API Key），抓美股/VIX、全市場篩選前一交易日清單與最新清單、1 分鐘 K 判定模擬、一次補齊近一個月所有交易日日期模擬，寫回 `data.json` 並 commit。頁面只讀 `data.json`，更新按鈕重新讀取（cache-bust）。也可在 repo 的 Actions 頁面手動 Run workflow。台指期夜盤優先抓期交所 MIS 盤後行情（getQuoteList MarketType=1、TX 近月，常回 520 會重試），fallback 期交所盤後報表/OpenAPI 盤後列；只計目標歸屬日，舊資料標已過期不計票，抓不到寫 null；試撮公開來源抓不到，標示不計票；root `rows` 是最新收盤基準清單（給下一交易日），`sim.listRows` 是模擬日用的前一交易日清單，兩者分開；舊清單標 `stale_list` 不顯示損益。

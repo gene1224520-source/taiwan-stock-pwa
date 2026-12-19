@@ -203,7 +203,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
     <div class="summary-big" id="simPnl">— 元</div>
     <div class="tiles" id="simTiles" style="margin-top:14px"></div>
     <div class="card-foot" id="simFoot"></div>
-    <details><summary>查看規則</summary><p>均線方向過濾：做多觸支撐需進場價在 VWAP 上方或下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價低於 VWAP，且 VWAP 低於 10 分鐘前。被擋觸碰不消耗當日一筆額度，須回到撐壓另一側再觸碰才重判。撐壓只選距基準價 ±8% 內（含邊界，超出不顯示也不觸發）。09:25–10:30 觸支撐做多 1 張、觸壓力做空 1 張，每檔每天一筆，09:25 前觸碰不算、須回到另一側再觸碰；10:30 後不進場只等出場。停利：賺 2.5% 與碰均價線 VWAP 取賺較多者；停損：虧 2%（無均線停損）；收盤平倉。手續費群益 2 折（買賣各 0.0285%、最低 20 元），證交稅 0.15%。標的與撐壓只能用模擬日前一交易日（含）以前資料，清單基準日必須恰好是前一交易日（例：模擬 12/16 只能用 12/15 以前），更早的舊清單不模擬、不顯示損益。日期模擬可選近一個月後台已算好的交易日，只讀試算不覆寫正式紀錄；由後台以模擬日 1 分鐘 K 判定寫入 data.json，頁面顯示結果與資料時間；抓不到的檔標示未判定。「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。純模擬，不保證實際成交。</p></details>
+    <details><summary>查看規則</summary><p>均線方向過濾：做多觸支撐需進場價在 VWAP 上方或下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價低於 VWAP，且 VWAP 低於 10 分鐘前。被擋觸碰不消耗當日一筆額度，須回到撐壓另一側再觸碰才重判。撐壓只選距基準價 ±8% 內（含邊界，超出不顯示也不觸發）。09:25–10:30 觸支撐做多 1 張、觸壓力做空 1 張，每檔每天一筆，09:25 前觸碰不算、須回到另一側再觸碰；10:30 後不進場只等出場。停利：賺 2.5% 與碰均價線 VWAP 取賺較多者；停損：虧 2%（無均線停損）；收盤平倉。手續費群益 2 折（買賣各 0.0285%、最低 20 元），證交稅 0.15%。標的與撐壓只能用模擬日前一交易日（含）以前資料，清單基準日必須恰好是前一交易日（例：模擬 12/16 只能用 12/15 以前），更早的舊清單不模擬、不顯示損益。日期模擬可選近一個月所有交易日（抓不到的日期會標原因），只讀試算不覆寫正式紀錄；由後台以模擬日 1 分鐘 K 判定寫入 data.json，頁面顯示結果與資料時間；抓不到的檔標示未判定。「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。純模擬，不保證實際成交。</p></details>
   </div>
   <div class="list-grid" id="simList"></div>
 </section>
@@ -506,7 +506,9 @@ function render(){
  sel.onchange=()=>render();
  const sim=allSims.find(x=>x.date===sel.value)||latestValid||D.sim;
  const nextNote=D.screenDate?`下一交易日清單另計：基準 ${D.screenDate}・${(D.rows||[]).length} 檔（選股清單頁），不拿來模擬已過的日期。`:'';
- $('#simDateNote').textContent=`預設顯示最近模擬日${latestValid?' '+latestValid.date:''}；選日期後下方損益、被擋次數與逐筆明細一起切換，只讀試算不覆寫正式紀錄。${nextNote}`;
+ const unavail=(D.historyUnavailable||[]).filter(x=>x&&x.date);
+ const unavailNote=unavail.length?`抓不到未判定：${unavail.map(x=>`${x.date}（${x.reason||'資料抓不到'}）`).join('、')}。`:'';
+ $('#simDateNote').textContent=`近1個月可選 ${allSims.filter(x=>simValid(x)).length} 個交易日；預設顯示最近模擬日${latestValid?' '+latestValid.date:''}；選日期後下方損益、被擋次數與逐筆明細一起切換，只讀試算不覆寫正式紀錄。${unavailNote}${nextNote}`;
  renderVwapFilter(simValid(sim)?sim:{date:sim&&sim.date,filtered:null,filteredCount:null});
  $('#simTitle').textContent=sim&&sim.date?`${sim.date} 模擬損益${latestValid&&sim.date===latestValid.date?'（最近模擬日）':''}`:'模擬損益';
  if(!sim){
@@ -535,7 +537,7 @@ function render(){
   `<div class="tile"><div class="t-label">觸發</div><div class="t-value">${sim.traded} 筆</div></div>`+
   `<div class="tile"><div class="t-label">清單基準日（前一交易日）</div><div class="t-value" style="font-size:15px">${simBasis}・${listRows.length} 檔</div></div>`;
  $('#simFoot').textContent=
-  `${sim.failed?`${sim.failed} 檔抓不到未判定・`:''}模擬日 ${sim.date}・清單基準日 ${simBasis}（前一交易日）・撐壓只用基準日以前日K、±8%內${upd?`・資料更新 ${upd}（台北時間）`:''}・後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲），近一個月日期模擬由後台逐次補齊。下一交易日清單基準 ${D.screenDate||'—'}・${(D.rows||[]).length} 檔另在選股清單頁。「重新讀取」只是重讀後台最新一份。`;
+  `${sim.failed?`${sim.failed} 檔抓不到未判定・`:''}模擬日 ${sim.date}・清單基準日 ${simBasis}（前一交易日）・撐壓只用基準日以前日K、±8%內${upd?`・資料更新 ${upd}（台北時間）`:''}・後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲），近一個月所有交易日日期模擬由後台一次補齊。下一交易日清單基準 ${D.screenDate||'—'}・${(D.rows||[]).length} 檔另在選股清單頁。「重新讀取」只是重讀後台最新一份。`;
  const byCode={};(sim.rows||[]).forEach(x=>byCode[x.code]=x);
  $('#simList').innerHTML=listRows.map(r=>{
   const x=byCode[r.code]||{};const t=x.trade;

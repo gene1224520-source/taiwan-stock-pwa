@@ -14,7 +14,7 @@ fallback 期交所「期貨每日交易行情查詢」盤後報表與 OpenAPI Da
 標 stale_list 且不顯示損益。撐壓近20日大量K前3/近30日多次碰觸、
 只選距基準價 ±8% 內（含邊界）。root rows 是最新收盤基準清單（給下一
 交易日），sim.listRows 是模擬日用的前一交易日清單，兩者分開不互相污染。
-historySims 保存近一個月日期模擬（只讀試算，後台逐次補齊），不覆寫正式。
+historySims 保存近一個月所有交易日日期模擬（只讀試算，一次補齊），不覆寫正式；抓不到的日期寫入 historyUnavailable 標原因，不造假。
 
 盤中趨勢 trend：Yahoo ^TWII 1分鐘K＋證交所 MI_5MINS 累積成交金額估算
 均價線VWAP與量能速率、MI_INDEX 上市漲跌家數、期交所 MIS 台指期價差；
@@ -28,7 +28,7 @@ VWAP 下方 0.5% 內，且目前 VWAP 高於 10 分鐘前；做空觸壓力需�
 價格須回到撐壓另一側再觸碰才重判；被擋明細（時間/方向/觸價/VWAP/
 原因）與 filteredCount 寫入 data.json 的 sim。
 """
-import http.client, http.cookiejar, json, os, re, sys, time, urllib.parse, urllib.request
+import concurrent.futures, http.client, http.cookiejar, json, os, re, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta, date
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -897,7 +897,8 @@ def screen_as_of(basis):
     daily = cached_exchange_daily(basis)
     # 5日均量/量比用交易所成交量（含盤後定價與零股，與空間口徑一致）
     cal = [d for d in cached_calendar() if d <= basis][-5:]
-    daily5 = [cached_exchange_daily(d) for d in cal]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+        daily5 = list(ex.map(cached_exchange_daily, cal))
     if len(universe) < 1500 or len(daily) < 1500:
         # 任一市場抓不到就整批不算，避免缺上櫃/上市的錯誤清單
         raise RuntimeError(f"screen {basis}: universe {len(universe)} "
@@ -909,11 +910,25 @@ def screen_as_of(basis):
             continue
         if q["volume"] / co["issued"] * 100 > 4.5:
             cands.append((code, co, q))
+    missing_bars = [(code, co) for code, co, q in cands
+                    if code not in _BARS_CACHE]
+    if missing_bars:
+        def _fetch(item):
+            code, co = item
+            try:
+                return code, daily_bars(code, co["market"])
+            except Exception as e:
+                print(f"screen {basis} {code} daily failed: {e}",
+                      file=sys.stderr)
+                return code, None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+            for code, bars in ex.map(_fetch, missing_bars):
+                _BARS_CACHE[code] = bars
     rows = []
     for code, co, q in sorted(cands):
         try:
-            if code not in _BARS_CACHE:
-                _BARS_CACHE[code] = daily_bars(code, co["market"])
+            if _BARS_CACHE.get(code) is None:
+                continue
             bars = [b for b in _BARS_CACHE[code] if b["date"] <= basis]
             if len(bars) < 31 or bars[-1]["date"] != basis:
                 continue
@@ -975,9 +990,17 @@ def simulate_day(sim_day, basis, rows):
     """模擬日判定：清單基準必須恰好前一交易日（basis 由呼叫端以
     交易日曆算出並傳入，screen_as_of 已截斷日K至 basis）。"""
     sim_rows, filtered_all, quotes, failed = [], [], {}, 0
-    for row in rows:
+    def _fetch1m(row):
         try:
-            bars = bars_1m_on(row["code"], row["market"], sim_day)
+            return bars_1m_on(row["code"], row["market"], sim_day), None
+        except Exception as e:
+            return None, e
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+        fetched = list(ex.map(_fetch1m, rows))
+    for row, (bars, fetch_err) in zip(rows, fetched):
+        try:
+            if fetch_err is not None:
+                raise fetch_err
             if not bars:
                 raise ValueError("no 1m bars")
             quotes[row["code"]] = {"price": bars[-1]["c"],
@@ -1019,12 +1042,45 @@ def stale_sim(sim_day, screen_date, expected):
             "filtered": [], "filteredCount": 0}
 
 
+def prewarm_backfill(calendar, missing):
+    """一次補滿前預熱快取：交易所日行情與候選股日K並行抓取，
+    之後逐日 screen/simulate 只剩模擬日1分K，避免逐日重抓。"""
+    bases = [prev_trading_day(calendar, d) for d in missing]
+    ex_days = sorted({d for b in bases
+                      for d in [x for x in calendar if x <= b][-5:]})
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
+        list(ex.map(cached_exchange_daily, ex_days))
+    universe = company_universe()
+    cand_codes = {}
+    for b in bases:
+        daily = cached_exchange_daily(b)
+        for code, co in universe.items():
+            q = daily.get(code)
+            if q and q["close"] > 50 and q["volume"] / co["issued"] * 100 > 4.5:
+                cand_codes[code] = co
+    todo = [(c, co) for c, co in cand_codes.items() if c not in _BARS_CACHE]
+    print(f"prewarm: exchange {len(ex_days)} days, candidate bars {len(todo)}",
+          flush=True)
+    def _fetch(item):
+        code, co = item
+        try:
+            return code, daily_bars(code, co["market"])
+        except Exception as e:
+            print(f"prewarm {code} daily failed: {e}", file=sys.stderr)
+            return code, None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+        for code, bars in ex.map(_fetch, todo):
+            _BARS_CACHE[code] = bars
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim-date", help="只試算該模擬日並印出，不寫 data.json")
-    ap.add_argument("--backfill", type=int, default=2,
-                    help="每次補齊近一個月日期模擬的最多天數")
+    ap.add_argument("--backfill-only", action="store_true",
+                    help="只補近一個月日期模擬寫入 data.json，不重抓盤前/趨勢")
+    ap.add_argument("--backfill", type=int, default=99,
+                    help="補齊近一個月日期模擬的最多天數（預設一次補滿）")
     args = ap.parse_args()
     now = datetime.now(TPE)
     calendar = trading_calendar()
@@ -1041,6 +1097,62 @@ def main():
         for r in sim["rows"]:
             if r["trade"]:
                 print(r["code"], r["name"], r["trade"])
+        return
+    if args.backfill_only:
+        with open(DATA, encoding="utf-8") as f:
+            data = json.load(f)
+        sim_day = latest_completed_day(calendar, now)
+        cutoff = (now.date() - timedelta(days=30)).isoformat()
+        recent = [d for d in calendar if cutoff <= d <= sim_day]
+        history = {h["date"]: h for h in data.get("historySims") or []
+                   if h.get("status") == "ok"
+                   and h.get("screenDate") == h.get("expectedScreenDate")}
+        unavailable = {x["date"]: x
+                       for x in data.get("historyUnavailable") or []
+                       if x.get("date") in recent
+                       and x["date"] not in history}
+        missing = [d for d in reversed(recent) if d not in history]
+        missing = missing[:max(args.backfill, 0)]
+        print(f"backfill-only: window {recent[0]}..{recent[-1]} "
+              f"{len(recent)} trading days, have {len(history)}, "
+              f"missing {len(missing)}", flush=True)
+        if missing:
+            prewarm_backfill(calendar, missing)
+        for day in missing:
+            b = prev_trading_day(calendar, day)
+            try:
+                h, _ = simulate_day(day, b, screen_as_of(b))
+                if h["listRows"] and h["failed"] >= len(h["listRows"]):
+                    unavailable[day] = {"date": day, "screenDate": b,
+                        "reason": "模擬日1分鐘K全數抓不到（可能超出Yahoo約30天保留窗口），未判定、不造假"}
+                    print(f"backfill {day}: all 1m failed, marked unavailable",
+                          flush=True)
+                    continue
+                history[day] = h
+                unavailable.pop(day, None)
+                print(f"backfill {day} basis {b} pnl {h['pnl']} "
+                      f"rows {len(h['listRows'])} failed {h['failed']}",
+                      flush=True)
+            except Exception as e:
+                unavailable[day] = {"date": day, "screenDate": b,
+                    "reason": f"資料抓取失敗：{e}，未判定、不造假"}
+                print(f"backfill {day} failed: {e}", file=sys.stderr,
+                      flush=True)
+        history_sims = [history[d] for d in sorted(history, reverse=True)
+                        if d in recent]
+        history_unavailable = [unavailable[d]
+                               for d in sorted(unavailable, reverse=True)
+                               if d not in history]
+        data["historySims"] = history_sims
+        data["historyUnavailable"] = history_unavailable
+        data["updatedAt"] = now.isoformat(timespec="seconds")
+        with open(DATA, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        print(f"historySims {len(history_sims)} days "
+              f"({history_sims[-1]['date'] if history_sims else '-'}.."
+              f"{history_sims[0]['date'] if history_sims else '-'}), "
+              f"unavailable {len(history_unavailable)} "
+              f"{[x['date'] for x in history_unavailable]}")
         return
     with open(DATA, encoding="utf-8") as f:
         data = json.load(f)
@@ -1108,23 +1220,36 @@ def main():
                and h.get("screenDate") == h.get("expectedScreenDate")}
     if sim.get("status") == "ok":
         history[sim_day] = sim
-    # Yahoo 1分K約只保留30天：窗口外不補（避免整批422），先補最近日期
-    cutoff = (now.date() - timedelta(days=29)).isoformat()
-    recent = [d for d in calendar if cutoff <= d <= sim_day][-22:]
+    # 近1個月所有交易日一次補滿；Yahoo 1分K約保留30天，抓不到明標原因
+    cutoff = (now.date() - timedelta(days=30)).isoformat()
+    recent = [d for d in calendar if cutoff <= d <= sim_day]
+    unavailable = {x["date"]: x for x in data.get("historyUnavailable") or []
+                   if x.get("date") in recent and x["date"] not in history}
     missing = [d for d in reversed(recent) if d not in history]
-    for day in missing[:max(args.backfill, 0)]:
+    missing = missing[:max(args.backfill, 0)]
+    if missing:
+        prewarm_backfill(calendar, missing)
+    for day in missing:
+        b = prev_trading_day(calendar, day)
         try:
-            b = prev_trading_day(calendar, day)
             h, _ = simulate_day(day, b, screen_as_of(b))
-            if h["failed"] >= len(h["listRows"]):
-                print(f"backfill {day}: all 1m failed, skip")
+            if h["listRows"] and h["failed"] >= len(h["listRows"]):
+                unavailable[day] = {"date": day, "screenDate": b,
+                    "reason": "模擬日1分鐘K全數抓不到（可能超出Yahoo約30天保留窗口），未判定、不造假"}
+                print(f"backfill {day}: all 1m failed, marked unavailable")
                 continue
             history[day] = h
-            print(f"backfill {day} basis {b} pnl {h['pnl']}")
+            unavailable.pop(day, None)
+            print(f"backfill {day} basis {b} pnl {h['pnl']} "
+                  f"rows {len(h['listRows'])} failed {h['failed']}", flush=True)
         except Exception as e:
-            print(f"backfill {day} failed: {e}", file=sys.stderr)
+            unavailable[day] = {"date": day, "screenDate": b,
+                "reason": f"資料抓取失敗：{e}，未判定、不造假"}
+            print(f"backfill {day} failed: {e}", file=sys.stderr, flush=True)
     history_sims = [history[d] for d in sorted(history, reverse=True)
                     if d in recent]
+    history_unavailable = [unavailable[d] for d in sorted(unavailable, reverse=True)
+                           if d not in history]
     try:
         trend = compute_trend(now)
     except Exception as e:
@@ -1144,6 +1269,7 @@ def main():
         "updatedAt": now.isoformat(timespec="seconds"),
         "preopen": preopen, "trend": trend, "quotes": quotes,
         "sim": sim, "historySims": history_sims,
+        "historyUnavailable": history_unavailable,
     })
     with open(DATA, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
@@ -1151,7 +1277,10 @@ def main():
           f"status {sim['status']} pnl {sim['pnl']} "
           f"traded {sim['traded']} filtered {sim['filteredCount']}; "
           f"latest list {latest_basis} {len(latest_rows)} rows; "
-          f"historySims {len(history_sims)} days; "
+          f"historySims {len(history_sims)} days "
+          f"({history_sims[-1]['date'] if history_sims else '-'}.."
+          f"{history_sims[0]['date'] if history_sims else '-'}), "
+          f"unavailable {len(history_unavailable)}; "
           f"trend {trend['light'] if trend else None}")
 
 
