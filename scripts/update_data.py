@@ -679,6 +679,25 @@ def vwap_filter(direction, entry, vwap_now, vwap_10m):
     return True, None
 
 
+def chart_series(bars, trade=None):
+    """江波圖序列：分時收盤＋累積 VWAP（均價線），每 2 分鐘一點。
+
+    進出場分鐘強制保留，讓前端標記落在實際線圖時間上；只供顯示，
+    不參與判定。回傳 [[HH:MM, close, vwap], ...]。
+    """
+    keep = set()
+    if trade:
+        keep = {trade.get("entryTime"), trade.get("exitTime")}
+    cum_pv = cum_v = 0.0
+    points = []
+    for i, b in enumerate(bars):
+        cum_pv += b["c"] * b["v"]; cum_v += b["v"]
+        vwap = cum_pv / cum_v if cum_v else b["c"]
+        if i % 2 == 0 or i == len(bars) - 1 or b["t"] in keep:
+            points.append([b["t"], round(b["c"], 2), round(vwap, 2)])
+    return points
+
+
 def judge(row, bars):
     """09:25-10:30觸撐做多/觸壓做空；停利2.5%與均線賺較多；停損2%；收盤平倉。
 
@@ -1040,9 +1059,13 @@ def simulate_day(sim_day, basis, rows):
             quotes[row["code"]] = {"price": bars[-1]["c"],
                                    "time": bars[-1]["t"], "date": sim_day}
             trade, filtered = judge(row, bars)
-            sim_rows.append({"code": row["code"], "name": row["name"],
-                             "trade": trade, "filtered": filtered,
-                             "filteredCount": len(filtered)})
+            sim_row = {"code": row["code"], "name": row["name"],
+                       "trade": trade, "filtered": filtered,
+                       "filteredCount": len(filtered)}
+            if trade:
+                # 江波圖只存有進出場的檔，避免 data.json 膨脹
+                sim_row["chart"] = chart_series(bars, trade)
+            sim_rows.append(sim_row)
             filtered_all.extend({"code": row["code"], "name": row["name"],
                                  **f} for f in filtered)
         except Exception as e:
@@ -1107,6 +1130,20 @@ def prewarm_backfill(calendar, missing):
             _BARS_CACHE[code] = bars
 
 
+def _history_reusable(h):
+    """歷史模擬可否沿用：版本/基準正確，且有交易的檔都已帶江波圖。
+
+    舊 data.json 的歷史沒有 chart，沿用會讓日期模擬切過去沒圖，
+    故缺圖視同缺漏、由 backfill 重算補齊（規則不變、只補顯示資料）。
+    """
+    if not (h.get("status") == "ok"
+            and h.get("strategyVersion") == STRATEGY_VERSION
+            and h.get("screenDate") == h.get("expectedScreenDate")):
+        return False
+    return all((not r.get("trade")) or r.get("chart")
+               for r in h.get("rows") or [])
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser()
@@ -1139,9 +1176,7 @@ def main():
         cutoff = (now.date() - timedelta(days=30)).isoformat()
         recent = [d for d in calendar if cutoff <= d <= sim_day]
         history = {h["date"]: h for h in data.get("historySims") or []
-                   if h.get("status") == "ok"
-                   and h.get("strategyVersion") == STRATEGY_VERSION
-                   and h.get("screenDate") == h.get("expectedScreenDate")}
+                   if _history_reusable(h)}
         unavailable = {x["date"]: x
                        for x in data.get("historyUnavailable") or []
                        if x.get("date") in recent
@@ -1251,9 +1286,7 @@ def main():
             pass
     # 近一個月日期模擬：保留既有、加入今日、逐次補缺（只讀試算）
     history = {h["date"]: h for h in data.get("historySims") or []
-               if h.get("status") == "ok"
-               and h.get("strategyVersion") == STRATEGY_VERSION
-               and h.get("screenDate") == h.get("expectedScreenDate")}
+               if _history_reusable(h)}
     if sim.get("status") == "ok":
         history[sim_day] = sim
     # 近1個月所有交易日一次補滿；Yahoo 1分K約保留30天，抓不到明標原因
