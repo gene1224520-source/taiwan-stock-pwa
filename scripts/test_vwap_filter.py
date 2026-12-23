@@ -69,7 +69,7 @@ class JudgeSynthetic(unittest.TestCase):
     def test_long_filtered_then_retouch_passes_not_consumed(self):
         # 支撐 100.4：09:25 觸撐，位置合格但 VWAP 向下被擋；
         # 回到支撐上方後 09:36 再觸，VWAP 已轉上 -> 進場，證明不消耗。
-        row = {"price": 104.0, "support": 100.4, "resistance": None}  # V3 距離-3.46%合格
+        row = {"price": 104.0, "support": 100.4, "resistance": None}  # v4 距離-3.46%合格
         trade, filtered = ud.judge(row, bars([
             ("09:00", "09:14", 101.0, 100.8, 101.2),
             ("09:15", "09:24", 100.6, 100.5, 100.8),
@@ -126,28 +126,114 @@ class JudgeSynthetic(unittest.TestCase):
         self.assertTrue(all("未低於VWAP" in f["reason"] for f in filtered))
 
 
-class V3LongSupportBand(unittest.TestCase):
+class V4LongSupportBand(unittest.TestCase):
     def _run(self, support):
         return ud.judge({"price": 100.0, "support": support, "resistance": None}, bars([
             ("09:00", "09:24", support + 1, support + 0.8, support + 1.2),
             ("09:25", "09:25", support + 0.1, support - 0.1, support + 0.3),
             ("09:26", "09:30", support + 3, support + 2.8, support + 3.2),
         ]))
-    def test_exact_minus3_allowed_by_v3(self):
+    def test_exact_minus3_allowed_by_v4(self):
         trade, filtered = self._run(97.0)
-        self.assertTrue(all("V3" not in f["reason"] for f in filtered))
+        self.assertTrue(all("v4" not in f["reason"] for f in filtered))
     def test_exact_minus5_blocked(self):
         trade, filtered = self._run(95.0)
         self.assertIsNone(trade)
-        self.assertTrue(any("V3" in f["reason"] for f in filtered))
+        self.assertTrue(any("v4" in f["reason"] for f in filtered))
     def test_too_close_blocked(self):
         trade, filtered = self._run(98.0)
         self.assertIsNone(trade)
-        self.assertTrue(any("V3" in f["reason"] for f in filtered))
+        self.assertTrue(any("v4" in f["reason"] for f in filtered))
     def test_too_deep_blocked(self):
         trade, filtered = self._run(94.0)
         self.assertIsNone(trade)
-        self.assertTrue(any("V3" in f["reason"] for f in filtered))
+        self.assertTrue(any("v4" in f["reason"] for f in filtered))
+
+
+class V4Arming(unittest.TestCase):
+    def test_gap_above_resistance_fall_back_no_short(self):
+        # 開高整根在壓力上方，跌回觸壓不空；整根跌回壓力下方後
+        # 再往上觸壓才重判進場。
+        row = {"price": 99.0, "support": None, "resistance": 100.0}
+        trade, filtered = ud.judge(row, bars([
+            ("09:00", "09:24", 101.0, 100.8, 101.2),   # 整根在壓力上方
+            ("09:25", "09:25", 100.1, 99.9, 100.3),    # 跌回觸壓：不空、不計被擋
+            ("09:26", "09:35", 99.5, 99.3, 99.7),      # 整根壓力下方 -> 武裝
+            ("09:36", "09:36", 100.0, 99.8, 100.2),    # 再往上觸壓重判 -> 進場
+            ("09:37", "09:37", 97.0, 96.8, 97.2),      # 停利
+        ]))
+        self.assertEqual(filtered, [])
+        self.assertIsNotNone(trade)
+        self.assertEqual(trade["entryTime"], "09:36")
+
+    def test_gap_below_support_rise_back_no_long(self):
+        # 支撐 96（距基準100為-4%合格）：開低整根在支撐下方，
+        # 漲回觸撐不做多；整根回到支撐上方後再往下觸才重判。
+        row = {"price": 100.0, "support": 96.0, "resistance": None}
+        trade, filtered = ud.judge(row, bars([
+            ("09:00", "09:24", 95.0, 94.8, 95.2),      # 整根在支撐下方
+            ("09:25", "09:25", 95.9, 95.7, 96.1),      # 漲回觸撐：不做、不計被擋
+            ("09:26", "09:35", 97.0, 96.8, 97.2),      # 整根支撐上方 -> 武裝
+            ("09:36", "09:36", 96.1, 95.9, 96.3),      # 再往下觸撐重判
+            ("09:37", "09:37", 99.0, 98.8, 99.2),
+        ]))
+        times = [f["time"] for f in filtered]
+        self.assertNotIn("09:25", times)
+        self.assertTrue(trade is not None and trade["entryTime"] == "09:36"
+                        or times == ["09:36"])
+
+    def test_inwindow_gap_over_resistance_no_short(self):
+        # 盤中整根跳到壓力上方（未觸碰），再跌回觸壓也不空。
+        row = {"price": 99.0, "support": None, "resistance": 100.0}
+        trade, filtered = ud.judge(row, bars([
+            ("09:00", "09:24", 99.0, 98.8, 99.2),
+            ("09:25", "09:25", 101.0, 100.8, 101.2),   # 整根越壓力
+            ("09:26", "09:26", 100.1, 99.9, 100.3),    # 跌回觸壓：不空
+            ("09:27", "09:35", 100.5, 100.3, 100.7),
+        ]))
+        self.assertIsNone(trade)
+        self.assertEqual(filtered, [])
+
+
+class PrevFill(unittest.TestCase):
+    def _daily(self, closes, highs=None, vols=None):
+        out = []
+        for i, c in enumerate(closes):
+            out.append({"date": f"2026-11-{i + 1:02d}", "c": c,
+                        "h": (highs[i] if highs else c + 0.5),
+                        "l": c - 0.5,
+                        "v": (vols[i] if vols else 1000 * (i + 1))})
+        return out
+
+    def test_missing_resistance_filled_by_basis_high(self):
+        # 基準收100、基準日最高104；歷史收盤都在100下方且分散，
+        # 大量K/多次碰觸都給不出壓力 -> 前高補位104。
+        closes = [80 + i * 0.55 for i in range(34)] + [100.0]
+        highs = [c + 0.4 for c in closes]
+        highs[-1] = 104.0
+        out = ud.compute_sr(self._daily(closes, highs))
+        self.assertEqual(out["resistance"], 104.0)
+        self.assertEqual(out["resistanceMeta"]["source"], "prev_high")
+
+    def test_missing_support_filled_by_prev_close(self):
+        # 基準收100、前一交易日收97；歷史收盤都在100上方分散，
+        # 給不出支撐 -> 前收補位97。
+        closes = [118 - i * 0.5 for i in range(33)] + [97.0, 100.0]
+        vols = [(100 - i) * 1000 for i in range(len(closes))]
+        out = ud.compute_sr(self._daily(closes, vols=vols))
+        self.assertEqual(out["support"], 97.0)
+        self.assertEqual(out["supportMeta"]["source"], "prev_close")
+
+    def test_fill_rejected_outside_band_or_wrong_side(self):
+        # 基準日最高109（>+8%）不補；前收101（不<基準收）不補。
+        closes = [80 + i * 0.55 for i in range(33)] + [101.0, 100.0]
+        highs = [c + 0.4 for c in closes]
+        highs[-1] = 109.0
+        out = ud.compute_sr(self._daily(closes, highs))
+        if out["resistance"] is not None:
+            self.assertNotEqual(out["resistanceMeta"]["source"], "prev_high")
+        if out["support"] is not None:
+            self.assertNotEqual(out["supportMeta"]["source"], "prev_close")
 
 
 if __name__ == "__main__":

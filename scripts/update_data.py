@@ -22,7 +22,7 @@ historySims 保存近一個月所有交易日日期模擬（只讀試算，一�
 （不用 1分鐘K meta 的 chartPreviousClose，清晨跑會抓到錯誤昨收），
 抓不到 pct 寫 null。訊號抓不到寫 null 不計分。這是定時快照，不是即時行情。
 
-V3（2026-12-19 核准同步）：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、恰-3%可做），區間外觸碰被擋、不消耗額度；做空不變。日期模擬以 V3 重算並標 strategyVersion=v3，歷史正式結算不在此回算。
+v4＋前高前收補位・停利2.5%（2026-12-23 同步交易指揮艙最新版）：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、恰-3%可做），區間外觸碰被擋、不消耗額度。撐壓第三層補位：大量K與多次碰觸仍缺壓力時，用基準日最高價（須>基準收盤且≤+8%）標「前高補位」；缺支撐時用基準日前一交易日收盤（須<基準收盤且≥-8%）標「前收補位」；缺邊才補、已有不動。v4 武裝：開高越壓力不空，須先有整根 1 分K 完全在壓力下方、再往上觸碰才做空；開低破支撐對稱，須整根完全在支撐上方再往下觸碰才做多；09:25 前觸碰不算。日期模擬以新版重算並標 strategyVersion=v4-prevfill，歷史正式結算不在此回算。
 均線方向過濾（VWAP direction filter）：做多觸支撐需進場價 >= VWAP 或在
 VWAP 下方 0.5% 內，且目前 VWAP 高於 10 分鐘前；做空觸壓力需進場價
 < VWAP，且目前 VWAP 低於 10 分鐘前。被擋觸碰不消耗當日一筆額度，
@@ -36,7 +36,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data.json")
 TPE = timezone(timedelta(hours=8))
 FEE, TAX = 0.000285, 0.0015  # 群益2折、當沖證交稅0.15%
-STRATEGY_VERSION = "v3"  # V3：做多支撐距基準 -5%<距離<=-3%
+STRATEGY_VERSION = "v4-prevfill"  # v4＋前高前收補位・停利2.5%
 
 
 def yahoo(symbol, range_="5d", interval="1d"):
@@ -303,6 +303,10 @@ def compute_sr(bars):
     分數＝碰觸天數－距離%／5，取最高分）。
     撐壓只選距基準價絕對值 ±8% 內（含邊界；超出不要），
     候選在選的時候就套區間，被擋改找區間內其他候選；區間外設 null。
+    第三層補位（缺邊才補、已有不動）：仍缺壓力用基準日最高價
+    （>基準收盤且≤+8%，source=prev_high，前高補位）；仍缺支撐用
+    基準日前一交易日收盤（<基準收盤且≥-8%，source=prev_close，
+    前收補位）。
     """
     anchor = bars[-1]["c"]
     closes = [b["c"] for b in bars]
@@ -360,6 +364,17 @@ def compute_sr(bars):
                 levels[side] = (lv, {"date": days[-1]["date"],
                                      "volLots": round(touch_vol / 1000),
                                      "source": "touch", "touches": len(days)})
+    # 第三層補位：缺邊才補，已有大量K/多次碰觸者不動
+    if "resistance" not in levels:
+        lv = bars[-1]["h"]  # 基準日最高價
+        if lv > anchor and sr_in_band(lv, anchor):
+            levels["resistance"] = (lv, {"date": bars[-1]["date"],
+                                         "source": "prev_high"})
+    if "support" not in levels and len(bars) >= 2:
+        lv = bars[-2]["c"]  # 基準日前一交易日收盤
+        if lv < anchor and sr_in_band(lv, anchor):
+            levels["support"] = (lv, {"date": bars[-2]["date"],
+                                      "source": "prev_close"})
     for side in ("resistance", "support"):
         lv, meta = levels.get(side, (None, None))
         if lv is not None and not sr_in_band(lv, anchor):
@@ -669,9 +684,13 @@ def judge(row, bars):
 
     均線方向過濾見 vwap_filter。被擋觸碰記錄於 filtered、不消耗當日
     一筆額度，並解除該側 armed，價格須回到撐壓另一側再觸碰才重判。
+    v4 武裝：做空須先有整根 1 分K 完全在壓力下方（h<壓力）才武裝，
+    開高越壓力（整根在壓力上方）不空、跌回觸碰也不空，須先整根
+    跌回壓力下方再往上觸碰；做多對稱（整根完全在支撐上方 l>支撐
+    才武裝）。09:25 前觸碰不算並解除武裝。
     回傳 (trade 或 None, filtered 明細 list)。
     """
-    armed_l = armed_s = True
+    armed_l = armed_s = False
     trade = None
     filtered = []
     cum_pv = cum_v = 0.0
@@ -688,14 +707,19 @@ def judge(row, bars):
             res = None
     for b in bars:
         if not trade:
+            # v4 武裝狀態：整根在接近側才武裝，整根越過撐壓解除武裝
+            if sup:
+                if b["l"] > sup: armed_l = True
+                elif b["h"] < sup: armed_l = False
+            if res:
+                if b["h"] < res: armed_s = True
+                elif b["l"] > res: armed_s = False
             if b["t"] < "09:25":
-                if sup and b["l"] <= sup: armed_l = False
-                if res and b["h"] >= res: armed_s = False
+                if sup and b["l"] <= sup <= b["h"]: armed_l = False
+                if res and b["l"] <= res <= b["h"]: armed_s = False
                 continue
             if b["t"] > "10:30":
                 break
-            if sup and not armed_l and b["l"] > sup: armed_l = True
-            if res and not armed_s and b["h"] < res: armed_s = True
             cand = None
             if sup and armed_l and b["l"] <= sup <= b["h"]:
                 cand = ("long", sup)
@@ -707,7 +731,7 @@ def judge(row, bars):
                 if direction == "long" and base:
                     dist = round((entry - base) / base, 10)
                     if not (-0.05 < dist <= -0.03):
-                        ok, reason = False, (f"V3做多支撐距基準{dist*100:.2f}%"
+                        ok, reason = False, (f"v4做多支撐距基準{dist*100:.2f}%"
                                              "不在-5%<距離≤-3%")
                     else:
                         ok, reason = vwap_filter(direction, entry, vw, vw10)
@@ -1276,7 +1300,7 @@ def main():
                 f"（{len(latest_rows)} 檔，給下一交易日）；模擬 {sim_day} "
                 f"用前一交易日 {basis} 清單"
                 f"（{len(sim.get('listRows') or [])} 檔），撐壓只用基準日"
-                "以前日K、±8%內，V3做多支撐距-5%<距離≤-3%。舊清單不模擬。",
+                "以前日K、±8%內，v4＋前高前收補位・停利2.5%，做多支撐距-5%<距離≤-3%。舊清單不模擬。",
         "rows": latest_rows,
         "updatedAt": now.isoformat(timespec="seconds"),
         "preopen": preopen, "trend": trend, "quotes": quotes,
