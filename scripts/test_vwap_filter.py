@@ -236,5 +236,26 @@ class PrevFill(unittest.TestCase):
             self.assertNotEqual(out["supportMeta"]["source"], "prev_close")
 
 
+
+
+class Sizing300k(unittest.TestCase):
+    def test_lots(self):
+        self.assertEqual(ud.lots_for(50), 6)
+        self.assertEqual(ud.lots_for(150), 2)
+        self.assertEqual(ud.lots_for(151), 1)
+        self.assertEqual(ud.lots_for(382.5), 1)
+        self.assertEqual(ud.lots_for(66.7), 4)
+
+    def test_1224_rerun_matches_command_center(self):
+        # 2026-12-24 日期模擬30萬口徑：PWA公式總 -12,238（指揮艙 -12,242，費稅取整差4元）
+        cases = [("short", 102.5, 104.55, -4526),
+                 ("short", 382.5, 390.15, -8444),
+                 ("short", 288, 280.8, 6606),
+                 ("short", 66.7, 68.03, -5874)]
+        for d, e, x, want in cases:
+            self.assertEqual(ud.pnl(d, e, x), want, (d, e, x))
+        self.assertEqual(sum(ud.pnl(d, e, x) for d, e, x, _ in cases), -12238)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

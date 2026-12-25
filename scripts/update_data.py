@@ -22,7 +22,7 @@ historySims 保存近一個月所有交易日日期模擬（只讀試算，一�
 （不用 1分鐘K meta 的 chartPreviousClose，清晨跑會抓到錯誤昨收），
 抓不到 pct 寫 null。訊號抓不到寫 null 不計分。這是定時快照，不是即時行情。
 
-v4＋前高前收補位・停利2.5%（2026-12-23 同步交易指揮艙最新版）：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、恰-3%可做），區間外觸碰被擋、不消耗額度。撐壓第三層補位：大量K與多次碰觸仍缺壓力時，用基準日最高價（須>基準收盤且≤+8%）標「前高補位」；缺支撐時用基準日前一交易日收盤（須<基準收盤且≥-8%）標「前收補位」；缺邊才補、已有不動。v4 武裝：開高越壓力不空，須先有整根 1 分K 完全在壓力下方、再往上觸碰才做空；開低破支撐對稱，須整根完全在支撐上方再往下觸碰才做多；09:25 前觸碰不算。日期模擬以新版重算並標 strategyVersion=v4-prevfill，歷史正式結算不在此回算。
+v4＋前高前收補位・停利2.5%（2026-12-23 同步交易指揮艙最新版）：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、恰-3%可做），區間外觸碰被擋、不消耗額度。撐壓第三層補位：大量K與多次碰觸仍缺壓力時，用基準日最高價（須>基準收盤且≤+8%）標「前高補位」；缺支撐時用基準日前一交易日收盤（須<基準收盤且≥-8%）標「前收補位」；缺邊才補、已有不動。v4 武裝：開高越壓力不空，須先有整根 1 分K 完全在壓力下方、再往上觸碰才做空；開低破支撐對稱，須整根完全在支撐上方再往下觸碰才做多；09:25 前觸碰不算。日期模擬以新版重算並標 strategyVersion=v4-prevfill-300k（每筆額度30萬：張數=max(1,floor(300000/(進場價*1000)))，50元6張、150元2張、150元以上1張，同日多筆疊加；進場09:25–10:30統一），歷史正式結算（固定1張）不在此回算，日期模擬損益為30萬口徑試算。
 均線方向過濾（VWAP direction filter）：做多觸支撐需進場價 >= VWAP 或在
 VWAP 下方 0.5% 內，且目前 VWAP 高於 10 分鐘前；做空觸壓力需進場價
 < VWAP，且目前 VWAP 低於 10 分鐘前。被擋觸碰不消耗當日一筆額度，
@@ -36,7 +36,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data.json")
 TPE = timezone(timedelta(hours=8))
 FEE, TAX = 0.000285, 0.0015  # 群益2折、當沖證交稅0.15%
-STRATEGY_VERSION = "v4-prevfill"  # v4＋前高前收補位・停利2.5%
+STRATEGY_VERSION = "v4-prevfill-300k"  # v4＋前高前收補位・停利2.5%・每筆額度30萬・進場09:25–10:30
+CAPITAL_PER_TRADE = 300_000  # 每筆額度30萬（2026-12-24採用，正式自2026-12-28）
 
 
 def yahoo(symbol, range_="5d", interval="1d"):
@@ -642,10 +643,20 @@ def compute_trend(now):
             "score": total, "light": light}
 
 
-def pnl(direction, entry, exit_):
-    gross = (exit_ - entry if direction == "long" else entry - exit_) * 1000
-    fees = max(20, entry * 1000 * FEE) + max(20, exit_ * 1000 * FEE)
-    tax = exit_ * 1000 * TAX
+def lots_for(entry):
+    """每筆額度30萬張數：max(1, floor(300000/(進場價*1000)))。
+    50元→6張、150元→2張、150元以上→1張（高價1張可超過30萬）。
+    每筆各自計算，同日多筆可疊加。"""
+    return max(1, int(CAPITAL_PER_TRADE // (entry * 1000)))
+
+
+def pnl(direction, entry, exit_, lots=None):
+    lots = lots_for(entry) if lots is None else lots
+    gross = (exit_ - entry if direction == "long" else entry - exit_) * 1000 * lots
+    fees = (max(20, entry * 1000 * lots * FEE)
+            + max(20, exit_ * 1000 * lots * FEE))
+    sell = entry if direction == "short" else exit_  # 證交稅在賣出腿（做空=進場）
+    tax = sell * 1000 * lots * TAX
     return round(gross - fees - tax)
 
 
@@ -757,8 +768,10 @@ def judge(row, bars):
                 else:
                     ok, reason = vwap_filter(direction, entry, vw, vw10)
                 if ok:
+                    lots = lots_for(entry)
                     trade = {"dir": direction, "entry": entry,
-                             "entryTime": b["t"]}
+                             "entryTime": b["t"], "lots": lots,
+                             "invested": round(entry * 1000 * lots)}
                 else:
                     filtered.append({
                         "time": b["t"], "dir": direction,
@@ -791,12 +804,12 @@ def judge(row, bars):
                 elif b["h"] >= sl:
                     trade.update(exit=round(sl, 2), exitTime=b["t"], reason="虧損2%停損")
             if "exit" in trade:
-                trade["pnl"] = pnl(trade["dir"], e, trade["exit"])
+                trade["pnl"] = pnl(trade["dir"], e, trade["exit"], trade.get("lots"))
                 return trade, filtered
     if trade and bars:
         last = bars[-1]
         trade.update(exit=last["c"], exitTime=last["t"], reason="收盤平倉",
-                     pnl=pnl(trade["dir"], trade["entry"], last["c"]))
+                     pnl=pnl(trade["dir"], trade["entry"], last["c"], trade.get("lots")))
         return trade, filtered
     return None, filtered
 
@@ -1333,7 +1346,7 @@ def main():
                 f"（{len(latest_rows)} 檔，給下一交易日）；模擬 {sim_day} "
                 f"用前一交易日 {basis} 清單"
                 f"（{len(sim.get('listRows') or [])} 檔），撐壓只用基準日"
-                "以前日K、±8%內，v4＋前高前收補位・停利2.5%，做多支撐距-5%<距離≤-3%。舊清單不模擬。",
+                "以前日K、±8%內，v4＋前高前收補位・停利2.5%・每筆額度30萬・進場09:25–10:30，做多支撐距-5%<距離≤-3%。舊清單不模擬。",
         "rows": latest_rows,
         "updatedAt": now.isoformat(timespec="seconds"),
         "preopen": preopen, "trend": trend, "quotes": quotes,
