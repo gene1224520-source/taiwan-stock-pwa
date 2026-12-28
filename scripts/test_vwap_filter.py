@@ -257,5 +257,108 @@ class Sizing300k(unittest.TestCase):
         self.assertEqual(sum(ud.pnl(d, e, x) for d, e, x, _ in cases), -12238)
 
 
+class WeakFlipRebound(unittest.TestCase):
+    # 壓力100、基準98；09:25前最高104.5（>壓力+3%），指數09:25 -1.76% 觸發。
+    ROW = {"price": 98.0, "support": None, "resistance": 100.0}
+
+    def _rebound_bars(self):
+        return bars([
+            ("09:00", "09:24", 104.0, 103.5, 104.5),   # 開高過壓力+3%
+            ("09:25", "09:25", 100.2, 99.9, 100.4),    # 跌回觸壓，原路VWAP擋
+            ("09:26", "09:26", 100.3, 100.1, 100.5),   # 未反彈+0.6%
+            ("09:27", "09:27", 100.6, 100.2, 100.7),   # 反彈站回+0.6%進場
+            ("09:28", "09:28", 103.5, 103.0, 103.8),   # 碰max(VWAP,+1%)出場
+        ])
+
+    def test_trigger_and_rebound_entry_exit_vwap(self):
+        info = ud.weak_flip_trigger(self.ROW, self._rebound_bars(), -1.76)
+        self.assertTrue(info["triggered"])
+        trade, _ = ud.judge(self.ROW, self._rebound_bars(), -1.76)
+        self.assertIsNotNone(trade)
+        self.assertEqual(trade["src"], "flip-rebound")
+        self.assertEqual(trade["entryTime"], "09:27")
+        self.assertEqual(trade["entry"], 100.6)  # 壓力×1.006
+        self.assertEqual(trade["reason"], "碰均價線停利（反彈確認）")
+        self.assertGreater(trade["pnl"], 0)
+
+    def test_no_trigger_index_not_weak_or_missing(self):
+        for pct in (-0.5, None):
+            info = ud.weak_flip_trigger(self.ROW, self._rebound_bars(), pct)
+            self.assertFalse(info["triggered"])
+            trade, _ = ud.judge(self.ROW, self._rebound_bars(), pct)
+            self.assertIsNone(trade)  # 未觸發照舊：跌回觸壓不空、無flip多
+
+    def test_no_trigger_pre_high_insufficient(self):
+        b = bars([("09:00", "09:24", 102.0, 101.5, 102.9),  # 僅+2.9%
+                  ("09:25", "09:25", 100.2, 99.9, 100.4),
+                  ("09:27", "09:27", 100.6, 100.2, 100.7)])
+        info = ud.weak_flip_trigger(self.ROW, b, -2.0)
+        self.assertFalse(info["triggered"])
+        trade, _ = ud.judge(self.ROW, b, -2.0)
+        self.assertIsNone(trade)
+
+    def test_rebound_invalid_break_1pct(self):
+        b = bars([
+            ("09:00", "09:24", 104.0, 103.5, 104.5),
+            ("09:25", "09:25", 100.2, 99.9, 100.4),    # 觸壓
+            ("09:26", "09:26", 99.2, 98.9, 99.5),      # 跌破壓力1%失效
+            ("09:27", "09:30", 100.8, 100.3, 101.0),   # 之後反彈也不進
+        ])
+        trade, _ = ud.judge(self.ROW, b, -1.76)
+        self.assertIsNone(trade)
+
+    def test_triggered_no_short_all_day(self):
+        # 觸發後整根跌回壓力下方再往上觸壓：照舊本可做空，觸發日封鎖。
+        b = bars([
+            ("09:00", "09:24", 104.0, 103.5, 104.5),
+            ("09:25", "09:25", 100.2, 99.9, 100.4),
+            ("09:26", "09:35", 99.0, 98.8, 99.2),      # 整根壓力下方
+            ("09:36", "09:36", 100.0, 99.8, 100.2),    # 往上觸壓
+            ("09:37", "09:40", 97.0, 96.8, 97.2),
+        ])
+        trade, _ = ud.judge(self.ROW, b, -1.76)
+        self.assertIsNone(trade)
+
+    def test_original_path_entry_and_normal_exit(self):
+        # VWAP貼近壓力且上升：跌回觸壓原路通過，壓力價進場、2.5%停利。
+        b = [{"t": "09:00", "h": 104.5, "l": 100.2, "c": 100.5, "v": 10}]
+        b += bars([("09:01", "09:14", 100.1, 100.05, 100.3),
+                   ("09:15", "09:24", 100.4, 100.2, 100.6),
+                   ("09:25", "09:25", 100.1, 99.9, 100.3),
+                   ("09:26", "09:26", 102.8, 102.5, 103.0)])
+        trade, _ = ud.judge(self.ROW, b, -1.5)
+        self.assertIsNotNone(trade)
+        self.assertEqual(trade["src"], "flip")
+        self.assertEqual(trade["entry"], 100.0)
+        self.assertEqual(trade["exit"], 102.5)
+        self.assertEqual(trade["reason"], "獲利2.5%出場")
+
+    def test_rebound_exit_plus1pct_when_vwap_below(self):
+        # 量集中在觸壓後，VWAP貼近100 < 進場×1.01，出場走+1%停利。
+        b = [{"t": f"09:{m:02d}", "h": 104.5, "l": 103.5, "c": 104.0, "v": 10}
+             for m in range(25)]
+        b += [{"t": "09:25", "h": 100.4, "l": 99.9, "c": 100.0, "v": 100000},
+              {"t": "09:26", "h": 100.7, "l": 100.2, "c": 100.6, "v": 100000},
+              {"t": "09:27", "h": 101.8, "l": 101.0, "c": 101.7, "v": 100000}]
+        trade, _ = ud.judge(self.ROW, b, -1.76)
+        self.assertIsNotNone(trade)
+        self.assertEqual(trade["src"], "flip-rebound")
+        self.assertEqual(trade["exit"], round(100.6 * 1.01, 2))
+        self.assertEqual(trade["reason"], "+1%停利（反彈確認）")
+
+    def test_rebound_stop_loss_2pct(self):
+        b = bars([
+            ("09:00", "09:24", 104.0, 103.5, 104.5),
+            ("09:25", "09:25", 100.2, 99.9, 100.4),
+            ("09:26", "09:26", 100.6, 100.2, 100.7),   # 反彈進場100.6
+            ("09:27", "09:27", 98.5, 98.4, 98.8),      # 跌破進場-2%
+        ])
+        trade, _ = ud.judge(self.ROW, b, -1.76)
+        self.assertIsNotNone(trade)
+        self.assertEqual(trade["exit"], round(100.6 * 0.98, 2))
+        self.assertEqual(trade["reason"], "虧損2%停損")
+        self.assertLess(trade["pnl"], 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

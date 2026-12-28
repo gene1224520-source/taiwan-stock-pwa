@@ -185,7 +185,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
 <section id="tab-sim" class="hidden">
   <div class="card">
     <div class="sim-date-row">
-      <div class="summary-label">日期模擬（近 1 個月）・v4＋前高前收補位・停利2.5%・每筆額度30萬・進場09:25–10:30</div>
+      <div class="summary-label">日期模擬（近 1 個月）・v4＋前高前收補位・弱勢開高改多（反彈確認）・停利2.5%・每筆額度30萬・進場09:25–10:30</div>
       <select class="sim-date" id="simDateSel" aria-label="選擇模擬日期"></select>
     </div>
     <p class="filter-basis" id="simDateNote">預設顯示最近模擬日；選日期後下方損益、被擋次數與逐筆明細一起切換，只讀試算不覆寫正式紀錄。</p>
@@ -207,7 +207,7 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
     <div class="summary-big" id="simPnl">— 元</div>
     <div class="tiles" id="simTiles" style="margin-top:14px"></div>
     <div class="card-foot" id="simFoot"></div>
-    <details><summary>查看規則</summary><p>v4＋前高前收補位・停利2.5%：做多只做支撐距基準收盤 -5%＜距離≤-3%（恰-5%不做、恰-3%可做），區間外被擋不消耗額度。撐壓缺邊補位：缺壓力用基準日最高價（前高補位）、缺支撐用基準日前一交易日收盤（前收補位），都在 ±8% 內才補。v4 武裝：開高越壓力不空，須先整根 1 分K 跌回壓力下方、再往上觸碰才做空；開低破支撐對稱，須整根回到支撐上方再往下觸碰才做多。均線方向過濾：做多觸支撐需進場價在 VWAP 上方或下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價低於 VWAP，且 VWAP 低於 10 分鐘前。被擋觸碰不消耗當日一筆額度，須回到撐壓另一側再觸碰才重判。撐壓只選距基準價 ±8% 內（含邊界，超出不顯示也不觸發）。09:25–10:30 觸支撐做多、觸壓力做空，每筆額度30萬（張數=max(1, floor(300000÷(進場價×1000)))：50元6張、150元2張、150元以上1張，高價1張可超過30萬；每筆各自計算、同日多筆疊加），每檔每天一筆，09:25 前觸碰不算、須回到另一側再觸碰；10:30 後不進場只等出場。停利：賺 2.5% 與碰均價線 VWAP 取賺較多者；停損：虧 2%（無均線停損）；收盤平倉。手續費群益 2 折（買賣各 0.0285%、最低 20 元），證交稅 0.15%。標的與撐壓只能用模擬日前一交易日（含）以前資料，清單基準日必須恰好是前一交易日（例：模擬 12/16 只能用 12/15 以前），更早的舊清單不模擬、不顯示損益。日期模擬可選近一個月所有交易日（抓不到的日期會標原因），只讀試算不覆寫正式紀錄；由後台以模擬日 1 分鐘 K 判定寫入 data.json，頁面顯示結果與資料時間；抓不到的檔標示未判定。「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。純模擬，不保證實際成交。</p></details>
+    <details><summary>查看規則</summary><p>v4＋前高前收補位・弱勢開高改多（反彈確認）・停利2.5%・每筆額度30萬・進場09:25–10:30（2026-12-28 生效，此前正式歷史不回算）：弱勢開高改多（反彈確認）：加權指數 09:25 跌幅≤-1%（Yahoo ^TWII 1分K、延遲約20分，即時判定未證明），且個股 09:00–09:25 前最高&gt;壓力×1.03 → 當日不空、壓力轉支撐。flip 做多兩條路先到先進：(1) 原路整根站上壓力武裝、跌回觸碰壓力且通過原 VWAP 做多過濾（距離≤0.5%＋VWAP上升），壓力價進場、出場同現行（停利2.5%/碰VWAP取較優、停損2%）；(2) 反彈確認路觸碰後先跌破壓力1%（整根低點&lt;壓力×0.99）失效不進，未失效且反彈站回壓力上方+0.6%才做多，出場碰 max(VWAP, 進場×1.01) 停利、停損仍2%。指數或個股資料缺失不觸發並標明。21天回測（2026-11-25–12-23、每筆30萬）：前版（弱勢開高改多、無反彈確認）28筆23贏5輸、勝率82.1%、+121,793元；新版（反彈確認）29筆24贏5輸、勝率82.8%、+123,438元；flip 歷史樣本僅3筆，證據薄。做多只做支撐距基準收盤 -5%＜距離≤-3%（恰-5%不做、恰-3%可做），區間外被擋不消耗額度。撐壓缺邊補位：缺壓力用基準日最高價（前高補位）、缺支撐用基準日前一交易日收盤（前收補位），都在 ±8% 內才補。v4 武裝：開高越壓力不空，須先整根 1 分K 跌回壓力下方、再往上觸碰才做空；開低破支撐對稱，須整根回到支撐上方再往下觸碰才做多。均線方向過濾：做多觸支撐需進場價在 VWAP 上方或下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價低於 VWAP，且 VWAP 低於 10 分鐘前。被擋觸碰不消耗當日一筆額度，須回到撐壓另一側再觸碰才重判。撐壓只選距基準價 ±8% 內（含邊界，超出不顯示也不觸發）。09:25–10:30 觸支撐做多、觸壓力做空，每筆額度30萬（張數=max(1, floor(300000÷(進場價×1000)))：50元6張、150元2張、150元以上1張，高價1張可超過30萬；每筆各自計算、同日多筆疊加），每檔每天一筆，09:25 前觸碰不算、須回到另一側再觸碰；10:30 後不進場只等出場。停利：賺 2.5% 與碰均價線 VWAP 取賺較多者；停損：虧 2%（無均線停損）；收盤平倉。手續費群益 2 折（買賣各 0.0285%、最低 20 元），證交稅 0.15%。標的與撐壓只能用模擬日前一交易日（含）以前資料，清單基準日必須恰好是前一交易日（例：模擬 12/16 只能用 12/15 以前），更早的舊清單不模擬、不顯示損益。日期模擬可選近一個月所有交易日（抓不到的日期會標原因），只讀試算不覆寫正式紀錄；由後台以模擬日 1 分鐘 K 判定寫入 data.json，頁面顯示結果與資料時間；抓不到的檔標示未判定。「重新讀取」只是重讀後台最新一份，不會即時抓行情。後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲）。純模擬，不保證實際成交。</p></details>
   </div>
   <div class="list-grid" id="simList"></div>
 </section>
@@ -366,11 +366,18 @@ function jchartHtml(row,x){
   marker(t.exitTime,t.exit,'出場','#e8f6ff',18)+
   `</svg><div class="jchart-legend"><span style="color:${priceColor}">— 分時</span>・<span style="color:#ffb300">— 均價線</span>・- - 昨收／壓力／支撐・● 進場・● 出場・線至 ${last[0]}</div></div>`;
 }
+function weakNote(sim){
+ const g=sim&&sim.weakGate;
+ if(!g)return '・弱勢門檻：目前資料尚無指數09:25紀錄（舊版資料），待後台更新';
+ if(g.indexPct0925==null)return '・弱勢門檻：指數09:25資料缺失，弱勢開高改多不觸發（'+(g.source||'')+'）';
+ const codes=(g.triggeredCodes||[]).join('、');
+ return `・弱勢門檻：指數09:25 ${signed(g.indexPct0925)}%（${g.source||'Yahoo ^TWII'}）・觸發弱勢開高改多 ${(g.triggeredCodes||[]).length} 檔${codes?'（'+codes+'）':''}`;
+}
 function renderVwapFilter(sim){
  sim=sim||{};
  const filtered=Array.isArray(sim.filtered)?sim.filtered:null;
  const count=sim.filteredCount!=null?sim.filteredCount:(filtered?filtered.length:null);
- $('#filterDate').textContent=`v4＋前高前收補位・均線方向過濾（VWAP）${sim.date?'・'+sim.date:''}${sim.screenDate?'・基準 '+sim.screenDate:''}`;
+ $('#filterDate').textContent=`v4＋前高前收補位・弱勢開高改多（反彈確認）・均線方向過濾（VWAP）${sim.date?'・'+sim.date:''}${sim.screenDate?'・基準 '+sim.screenDate:''}`;
  const word=$('#filterWord'),pill=$('#filterPill');
  if(count==null){
   word.textContent='尚無紀錄';word.className='filter-word orange';
@@ -383,7 +390,7 @@ function renderVwapFilter(sim){
    ?'這些觸碰因 v4 做多支撐距離、進場價與 VWAP 位置或 VWAP 方向不符被擋下，不消耗該檔當日一筆額度；回到撐壓另一側再觸碰會重判。'
    :'今日尚無觸碰被均線方向過濾擋下。';
  }
- const rule='規則（v4＋前高前收補位・停利2.5%・每筆額度30萬・進場09:25–10:30）：做多只做支撐距基準-5%<距離≤-3%；缺壓力用基準日最高價（前高補位）、缺支撐用基準日前一交易日收盤（前收補位），±8%內才補；開高越壓力不空，須整根1分K跌回壓力下方再往上觸才空，支撐對稱；做多觸支撐需進場價 >= VWAP 或在 VWAP 下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價 < VWAP，且 VWAP 低於 10 分鐘前。被擋不消耗一筆，須回到另一側再觸才重判。進場 09:25–10:30、撐壓 ±8%、恰好前一交易日清單（舊清單不模擬）、停利 +2.5% 與碰均價線取賺較多者、停損 −2%、群益 2 折費用與證交稅 0.15% 不變。';
+ const rule='規則（v4＋前高前收補位・弱勢開高改多（反彈確認）・停利2.5%・每筆額度30萬・進場09:25–10:30）：弱勢開高改多（反彈確認）：指數09:25跌幅≤-1%（Yahoo ^TWII延遲約20分）且個股09:25前最高>壓力×1.03→當日不空、壓力轉支撐；原路跌回觸壓通過VWAP做多過濾壓力價進場，或反彈站回壓力+0.6%進場（先跌破壓力1%失效），反彈確認出場碰max(VWAP,進場×1.01)、停損2%；資料缺失不觸發。做多只做支撐距基準-5%<距離≤-3%；缺壓力用基準日最高價（前高補位）、缺支撐用基準日前一交易日收盤（前收補位），±8%內才補；開高越壓力不空，須整根1分K跌回壓力下方再往上觸才空，支撐對稱；做多觸支撐需進場價 >= VWAP 或在 VWAP 下方 0.5% 內，且 VWAP 高於 10 分鐘前；做空觸壓力需進場價 < VWAP，且 VWAP 低於 10 分鐘前。被擋不消耗一筆，須回到另一側再觸才重判。進場 09:25–10:30、撐壓 ±8%、恰好前一交易日清單（舊清單不模擬）、停利 +2.5% 與碰均價線取賺較多者、停損 −2%、群益 2 折費用與證交稅 0.15% 不變。';
  const list=(filtered&&filtered.length)
   ?'被擋明細：'+filtered.map(x=>`${x.code||''}${x.name?' '+x.name:''} ${x.dir==='long'?'做多':'做空'} ${x.time||''} 觸價 ${fmt(x.touchPrice??x.price??x.entry)}、VWAP ${fmt(x.vwap)}（${x.reason||''}）`).join('；')+'。'
   :'';
@@ -585,13 +592,13 @@ function render(){
   `<div class="tile"><div class="t-label">觸發</div><div class="t-value">${sim.traded} 筆</div></div>`+
   `<div class="tile"><div class="t-label">清單基準日（前一交易日）</div><div class="t-value" style="font-size:15px">${simBasis}・${listRows.length} 檔</div></div>`;
  $('#simFoot').textContent=
-  `${sim.failed?`${sim.failed} 檔抓不到未判定・`:''}模擬日 ${sim.date}・清單基準日 ${simBasis}（前一交易日）・撐壓只用基準日以前日K、±8%內・v4＋前高前收補位・停利2.5%・每筆額度30萬・進場09:25–10:30・做多支撐距-5%<距離≤-3%${sim.strategyVersion&&sim.strategyVersion.includes('300k')?'':'・目前資料為舊口徑固定1張，待後台下次更新以30萬口徑重算'}${upd?`・資料更新 ${upd}（台北時間）`:''}・後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲），近一個月所有交易日日期模擬由後台一次補齊。下一交易日清單基準 ${D.screenDate||'—'}・${(D.rows||[]).length} 檔另在選股清單頁。「重新讀取」只是重讀後台最新一份。`;
+  `${sim.failed?`${sim.failed} 檔抓不到未判定・`:''}模擬日 ${sim.date}・清單基準日 ${simBasis}（前一交易日）・撐壓只用基準日以前日K、±8%內・v4＋前高前收補位・弱勢開高改多（反彈確認）・停利2.5%・每筆額度30萬・進場09:25–10:30・做多支撐距-5%<距離≤-3%${sim.strategyVersion&&sim.strategyVersion.includes('rebound')?'':'・目前資料為舊版口徑（'+(sim.strategyVersion||'無版本')+'），待後台下次更新以反彈確認新版重算'}${weakNote(sim)}${upd?`・資料更新 ${upd}（台北時間）`:''}・後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲），近一個月所有交易日日期模擬由後台一次補齊。下一交易日清單基準 ${D.screenDate||'—'}・${(D.rows||[]).length} 檔另在選股清單頁。「重新讀取」只是重讀後台最新一份。`;
  const byCode={};(sim.rows||[]).forEach(x=>byCode[x.code]=x);
  $('#simList').innerHTML=listRows.map(r=>{
   const x=byCode[r.code]||{};const t=x.trade;
   const desc=x.error?'分時資料抓不到，未判定':
-   t?`${t.dir==='long'?'做多':'做空'} ${t.entryTime} @${fmt(t.entry)} → ${t.exitTime} @${fmt(t.exit)}（${t.reason}）${t.lots?`・${t.lots} 張・投入約 ${Number(t.invested||t.entry*1000*t.lots).toLocaleString()} 元`:'・舊口徑固定1張'}`:'未觸發';
-  const fNote=(x.filteredCount?`・v4/均線過濾被擋 ${x.filteredCount} 次`:'');
+   t?`${t.dir==='long'?'做多':'做空'}${t.src==='flip-rebound'?'（弱勢反彈確認）':t.src==='flip'?'（弱勢壓力轉支撐）':''} ${t.entryTime} @${fmt(t.entry)} → ${t.exitTime} @${fmt(t.exit)}（${t.reason}）${t.lots?`・${t.lots} 張・投入約 ${Number(t.invested||t.entry*1000*t.lots).toLocaleString()} 元`:'・舊資料（無張數紀錄）'}`:'未觸發';
+  const fNote=(x.filteredCount?`・v4/均線過濾被擋 ${x.filteredCount} 次`:'')+(x.weakFlip&&x.weakFlip.triggered?'・弱勢開高改多觸發（不空、壓力轉支撐）':'');
   const srcLabel=m=>m&&m.source==='prev_high'?'（前高補位）':m&&m.source==='prev_close'?'（前收補位）':'';
   const srNote=`支撐 ${r.support!=null?fmt(r.support)+srcLabel(r.supportMeta):'沒有'}・壓力 ${r.resistance!=null?fmt(r.resistance)+srcLabel(r.resistanceMeta):'沒有'}`;
   return `<div class="stock"><div class="stock-head">

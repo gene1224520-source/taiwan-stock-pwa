@@ -22,7 +22,29 @@ historySims 保存近一個月所有交易日日期模擬（只讀試算，一�
 （不用 1分鐘K meta 的 chartPreviousClose，清晨跑會抓到錯誤昨收），
 抓不到 pct 寫 null。訊號抓不到寫 null 不計分。這是定時快照，不是即時行情。
 
-v4＋前高前收補位・停利2.5%（2026-12-23 同步交易指揮艙最新版）：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、恰-3%可做），區間外觸碰被擋、不消耗額度。撐壓第三層補位：大量K與多次碰觸仍缺壓力時，用基準日最高價（須>基準收盤且≤+8%）標「前高補位」；缺支撐時用基準日前一交易日收盤（須<基準收盤且≥-8%）標「前收補位」；缺邊才補、已有不動。v4 武裝：開高越壓力不空，須先有整根 1 分K 完全在壓力下方、再往上觸碰才做空；開低破支撐對稱，須整根完全在支撐上方再往下觸碰才做多；09:25 前觸碰不算。日期模擬以新版重算並標 strategyVersion=v4-prevfill-300k（每筆額度30萬：張數=max(1,floor(300000/(進場價*1000)))，50元6張、150元2張、150元以上1張，同日多筆疊加；進場09:25–10:30統一），歷史正式結算（固定1張）不在此回算，日期模擬損益為30萬口徑試算。
+v4＋前高前收補位・弱勢開高改多（反彈確認）・停利2.5%・每筆額度30萬・
+進場09:25–10:30（2026-12-28 同步交易指揮艙正式版，12/28 生效、
+此前正式歷史不回算）：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、
+恰-3%可做），區間外觸碰被擋、不消耗額度。撐壓第三層補位：大量K與
+多次碰觸仍缺壓力時，用基準日最高價（須>基準收盤且≤+8%）標「前高補位」；
+缺支撐時用基準日前一交易日收盤（須<基準收盤且≥-8%）標「前收補位」；
+缺邊才補、已有不動。v4 武裝：開高越壓力不空，須先有整根 1 分K 完全在
+壓力下方、再往上觸碰才做空；開低破支撐對稱，須整根完全在支撐上方再
+往下觸碰才做多；09:25 前觸碰不算。弱勢開高改多（反彈確認）：加權指數
+09:25 跌幅≤-1%（Yahoo ^TWII 1分K、延遲約20分，即時判定未證明），且
+個股 09:00–09:25 前最高>壓力×1.03 → 當日不空、壓力轉支撐；flip 做多
+兩條路先到先進：(1) 原路整根站上壓力武裝、跌回觸碰壓力且通過原 VWAP
+做多過濾（距離≤0.5%＋VWAP上升），壓力價進場、出場同現行（停利2.5%/
+碰VWAP取較優、停損2%）；(2) 反彈確認路觸碰後先跌破壓力1%（整根低點
+<壓力×0.99）失效不進，未失效且反彈站回壓力×1.006（+0.6%）才做多，
+出場碰 max(VWAP, 進場×1.01) 停利、停損仍2%。指數或個股資料缺失不觸發
+並標明。21天回測（2026-11-25–12-23、每筆30萬）：前版（弱勢開高改多、
+無反彈確認）28筆23贏5輸、勝率82.1%、+NT$121,793；新版（反彈確認）
+29筆24贏5輸、勝率82.8%、+NT$123,438；flip 歷史樣本僅3筆，證據薄。
+日期模擬以新版重算並標 strategyVersion=v4-prevfill-weakflip-rebound-300k
+（每筆額度30萬：張數=max(1,floor(300000/(進場價*1000)))，50元6張、
+150元2張、150元以上1張，同日多筆疊加），歷史正式結算不在此回算，
+日期模擬損益為30萬口徑試算。
 均線方向過濾（VWAP direction filter）：做多觸支撐需進場價 >= VWAP 或在
 VWAP 下方 0.5% 內，且目前 VWAP 高於 10 分鐘前；做空觸壓力需進場價
 < VWAP，且目前 VWAP 低於 10 分鐘前。被擋觸碰不消耗當日一筆額度，
@@ -36,7 +58,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data.json")
 TPE = timezone(timedelta(hours=8))
 FEE, TAX = 0.000285, 0.0015  # 群益2折、當沖證交稅0.15%
-STRATEGY_VERSION = "v4-prevfill-300k"  # v4＋前高前收補位・停利2.5%・每筆額度30萬・進場09:25–10:30
+STRATEGY_VERSION = "v4-prevfill-weakflip-rebound-300k"  # v4＋前高前收補位・弱勢開高改多（反彈確認）・停利2.5%・每筆額度30萬・進場09:25–10:30
 CAPITAL_PER_TRADE = 300_000  # 每筆額度30萬（2026-12-24採用，正式自2026-12-28）
 
 
@@ -709,7 +731,85 @@ def chart_series(bars, trade=None):
     return points
 
 
-def judge(row, bars):
+def weak_flip_trigger(row, bars, index_pct_0925):
+    """弱勢開高改多觸發判定（2026-12-28 正式版）。
+
+    加權指數 09:25 跌幅≤-1%，且個股 09:00–09:25 前（t<09:25）最高
+    >壓力×1.03 → 觸發：當日不空、壓力轉支撐。指數數值缺失（None）、
+    無壓力或無 09:25 前 bars 一律不觸發並標明原因，不編數字。
+    """
+    res, base = row.get("resistance"), row.get("price")
+    if res and base and not sr_in_band(res, base):
+        res = None
+    pre = [b for b in bars if b["t"] < "09:25"]
+    info = {"triggered": False, "indexPct0925": index_pct_0925,
+            "resistance": res, "preHigh": None, "preHighPctVsRes": None,
+            "reason": None}
+    if index_pct_0925 is None:
+        info["reason"] = "指數09:25資料缺失，不觸發弱勢開高改多"
+        return info
+    if not res:
+        info["reason"] = "無壓力（或壓力在±8%外），不觸發弱勢開高改多"
+        return info
+    if not pre:
+        info["reason"] = "個股09:25前分時資料缺失，不觸發弱勢開高改多"
+        return info
+    pre_high = max(b["h"] for b in pre)
+    info["preHigh"] = round(pre_high, 2)
+    info["preHighPctVsRes"] = round((pre_high / res - 1) * 100, 2)
+    if index_pct_0925 <= -1.0 and pre_high > res * 1.03:
+        info["triggered"] = True
+        info["reason"] = (f"指數09:25 {index_pct_0925}%≤-1% 且個股09:25前最高"
+                          f"高於壓力{info['preHighPctVsRes']}%（>3%），"
+                          "當日不空、壓力轉支撐")
+    elif index_pct_0925 > -1.0:
+        info["reason"] = f"指數09:25 {index_pct_0925}%> -1%，大盤未弱勢，不觸發"
+    else:
+        info["reason"] = (f"個股09:25前最高僅高於壓力{info['preHighPctVsRes']}%"
+                          "（未>3%），不觸發")
+    return info
+
+
+_TWII_0925_CACHE = {}
+
+
+def twii_pct_0925(day):
+    """模擬日加權指數 09:25 跌幅%（vs 前一交易日收盤）。
+
+    Yahoo ^TWII 1分K 取 t≤09:25 最後一根收盤，昨收用日K中 day 之前
+    最後收盤。Yahoo 延遲約20分——後台定時快照判定可用，即時判定未
+    證明，顯示須標明來源。抓不到回 None（不觸發弱勢版、不編數字）。
+    """
+    if day in _TWII_0925_CACHE:
+        return _TWII_0925_CACHE[day]
+    pct = None
+    try:
+        d0 = datetime.fromisoformat(day).replace(tzinfo=TPE)
+        p1, p2 = int(d0.timestamp()), int(d0.timestamp()) + 86400
+        url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+               + urllib.parse.quote("^TWII")
+               + f"?period1={p1}&period2={p2}&interval=1m")
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=25) as r:
+            res = json.load(r)["chart"]["result"][0]
+        q = res["indicators"]["quote"][0]
+        at25 = None
+        for ts, close in zip(res.get("timestamp") or [], q["close"]):
+            if close is None:
+                continue
+            d = datetime.fromtimestamp(ts, TPE)
+            if d.strftime("%Y-%m-%d") == day and "09:00" <= d.strftime("%H:%M") <= "09:25":
+                at25 = close
+        prev = twii_prev_close(day)
+        if at25 is not None and prev:
+            pct = round((at25 / prev - 1) * 100, 2)
+    except Exception as e:
+        print(f"twii 09:25 pct {day} failed: {e}", file=sys.stderr)
+    _TWII_0925_CACHE[day] = pct
+    return pct
+
+
+def judge(row, bars, index_pct_0925=None):
     """09:25-10:30觸撐做多/觸壓做空；停利2.5%與均線賺較多；停損2%；收盤平倉。
 
     均線方向過濾見 vwap_filter。被擋觸碰記錄於 filtered、不消耗當日
@@ -718,9 +818,17 @@ def judge(row, bars):
     開高越壓力（整根在壓力上方）不空、跌回觸碰也不空，須先整根
     跌回壓力下方再往上觸碰；做多對稱（整根完全在支撐上方 l>支撐
     才武裝）。09:25 前觸碰不算並解除武裝。
+    弱勢開高改多（反彈確認，index_pct_0925 為指數09:25跌幅%）：
+    觸發（見 weak_flip_trigger）當日不空、壓力轉支撐，flip 做多兩條
+    路先到先進——(1) 原路：整根站上壓力武裝（l>壓力）、跌回觸碰壓力
+    且通過原 VWAP 做多過濾，壓力價進場、出場同現行；(2) 反彈確認路：
+    觸碰後若先跌破壓力1%（整根低點<壓力×0.99）失效不進，未失效且
+    反彈 h≥壓力×1.006 以壓力×1.006 做多，出場碰 max(VWAP, 進場×1.01)
+    停利、停損仍2%。支撐做多路保留（先到先進）；觸發後做空整日封鎖。
     回傳 (trade 或 None, filtered 明細 list)。
     """
-    armed_l = armed_s = False
+    armed_l = armed_s = armed_f = False
+    flip_touched = flip_dead = False
     trade = None
     filtered = []
     cum_pv = cum_v = 0.0
@@ -735,6 +843,7 @@ def judge(row, bars):
             sup = None
         if res and not sr_in_band(res, base):
             res = None
+    flip = weak_flip_trigger(row, bars, index_pct_0925)["triggered"]
     for b in bars:
         if not trade:
             # v4 武裝狀態：整根在接近側才武裝，整根越過撐壓解除武裝
@@ -744,21 +853,39 @@ def judge(row, bars):
             if res:
                 if b["h"] < res: armed_s = True
                 elif b["l"] > res: armed_s = False
+                if flip:
+                    if b["l"] > res: armed_f = True
+                    elif b["h"] < res: armed_f = False
             if b["t"] < "09:25":
                 if sup and b["l"] <= sup <= b["h"]: armed_l = False
                 if res and b["l"] <= res <= b["h"]: armed_s = False
                 continue
             if b["t"] > "10:30":
                 break
-            cand = None
-            if sup and armed_l and b["l"] <= sup <= b["h"]:
-                cand = ("long", sup)
-            elif res and armed_s and b["l"] <= res <= b["h"]:
-                cand = ("short", res)
+            cand = None  # (方向, 進場價, 來源)
+            if flip and res:
+                touch = armed_f and b["l"] <= res <= b["h"]
+                if flip_touched and b["l"] < res * 0.99:
+                    flip_dead = True  # 跌破壓力1%：反彈確認失效不進
+                if touch and not flip_touched:
+                    flip_touched = True
+                    vw_, vw10_ = vwap[b["t"]], _vwap_10m_ago(vwap, b["t"])
+                    ok_, _ = vwap_filter("long", res, vw_, vw10_)
+                    if ok_:
+                        cand = ("long", res, "flip")  # 原路：壓力價做多
+                elif flip_touched and not flip_dead and b["h"] >= res * 1.006:
+                    cand = ("long", round(res * 1.006, 2), "flip-rebound")
+            if cand is None and sup and armed_l and b["l"] <= sup <= b["h"]:
+                cand = ("long", sup, "support")
+            elif cand is None and res and armed_s and not flip \
+                    and b["l"] <= res <= b["h"]:
+                cand = ("short", res, "resistance")
             if cand:
-                direction, entry = cand
+                direction, entry, src = cand
                 vw, vw10 = vwap[b["t"]], _vwap_10m_ago(vwap, b["t"])
-                if direction == "long" and base:
+                if src in ("flip", "flip-rebound"):
+                    ok, reason = True, None  # flip 過濾已在觸碰當下判（原路）/反彈確認取代
+                elif direction == "long" and base:
                     dist = round((entry - base) / base, 10)
                     if not (-0.05 < dist <= -0.03):
                         ok, reason = False, (f"v4做多支撐距基準{dist*100:.2f}%"
@@ -771,7 +898,8 @@ def judge(row, bars):
                     lots = lots_for(entry)
                     trade = {"dir": direction, "entry": entry,
                              "entryTime": b["t"], "lots": lots,
-                             "invested": round(entry * 1000 * lots)}
+                             "invested": round(entry * 1000 * lots),
+                             "src": src}
                 else:
                     filtered.append({
                         "time": b["t"], "dir": direction,
@@ -788,13 +916,26 @@ def judge(row, bars):
         if trade and b["t"] > trade["entryTime"]:
             e, vw = trade["entry"], vwap[b["t"]]
             if trade["dir"] == "long":
-                tp, sl = e * 1.025, e * 0.98
-                target = max(tp, vw if vw > e else tp)
-                if b["h"] >= target:
-                    trade.update(exit=round(target, 2), exitTime=b["t"],
-                                 reason="獲利2.5%出場" if target == tp else "碰均價線停利")
-                elif b["l"] <= sl:
-                    trade.update(exit=round(sl, 2), exitTime=b["t"], reason="虧損2%停損")
+                sl = e * 0.98
+                if trade.get("src") == "flip-rebound":
+                    # 反彈確認出場不貪2.5%：碰 max(VWAP, 進場×1.01) 停利
+                    target = max(vw, e * 1.01)
+                    if b["h"] >= target:
+                        trade.update(
+                            exit=round(target, 2), exitTime=b["t"],
+                            reason=("碰均價線停利（反彈確認）" if vw > e * 1.01
+                                    else "+1%停利（反彈確認）"))
+                    elif b["l"] <= sl:
+                        trade.update(exit=round(sl, 2), exitTime=b["t"],
+                                     reason="虧損2%停損")
+                else:
+                    tp = e * 1.025
+                    target = max(tp, vw if vw > e else tp)
+                    if b["h"] >= target:
+                        trade.update(exit=round(target, 2), exitTime=b["t"],
+                                     reason="獲利2.5%出場" if target == tp else "碰均價線停利")
+                    elif b["l"] <= sl:
+                        trade.update(exit=round(sl, 2), exitTime=b["t"], reason="虧損2%停損")
             else:
                 tp, sl = e * 0.975, e * 1.02
                 target = min(tp, vw if vw < e else tp)
@@ -1056,6 +1197,7 @@ def simulate_day(sim_day, basis, rows):
     """模擬日判定：清單基準必須恰好前一交易日（basis 由呼叫端以
     交易日曆算出並傳入，screen_as_of 已截斷日K至 basis）。"""
     sim_rows, filtered_all, quotes, failed = [], [], {}, 0
+    index_pct = twii_pct_0925(sim_day)  # 弱勢門檻；None=資料缺失不觸發
     def _fetch1m(row):
         try:
             return bars_1m_on(row["code"], row["market"], sim_day), None
@@ -1071,10 +1213,11 @@ def simulate_day(sim_day, basis, rows):
                 raise ValueError("no 1m bars")
             quotes[row["code"]] = {"price": bars[-1]["c"],
                                    "time": bars[-1]["t"], "date": sim_day}
-            trade, filtered = judge(row, bars)
+            trade, filtered = judge(row, bars, index_pct)
             sim_row = {"code": row["code"], "name": row["name"],
                        "trade": trade, "filtered": filtered,
-                       "filteredCount": len(filtered)}
+                       "filteredCount": len(filtered),
+                       "weakFlip": weak_flip_trigger(row, bars, index_pct)}
             if trade:
                 # 江波圖只存有進出場的檔，避免 data.json 膨脹
                 sim_row["chart"] = chart_series(bars, trade)
@@ -1087,7 +1230,10 @@ def simulate_day(sim_day, basis, rows):
                   file=sys.stderr)
             sim_rows.append({"code": row["code"], "name": row["name"],
                              "trade": None, "filtered": [],
-                             "filteredCount": 0, "error": True})
+                             "filteredCount": 0, "error": True,
+                             "weakFlip": {"triggered": False,
+                                          "indexPct0925": index_pct,
+                                          "reason": "個股分時資料抓不到，未判定、不觸發"}})
     trades = [r["trade"] for r in sim_rows if r["trade"]]
     wins = sum(1 for t in trades if t["pnl"] > 0)
     sim = {"date": sim_day, "screenDate": basis, "strategyVersion": STRATEGY_VERSION,
@@ -1097,7 +1243,13 @@ def simulate_day(sim_day, basis, rows):
            "losses": len(trades) - wins,
            "winRate": round(wins / len(trades) * 100, 1) if trades else None,
            "pnl": sum(t["pnl"] for t in trades), "failed": failed,
-           "filtered": filtered_all, "filteredCount": len(filtered_all)}
+           "filtered": filtered_all, "filteredCount": len(filtered_all),
+           "weakGate": {"indexPct0925": index_pct,
+                        "source": "Yahoo ^TWII 1分K（延遲約20分，即時判定未證明）",
+                        "triggeredCodes": [r["code"] for r in sim_rows
+                                           if (r.get("weakFlip") or {}).get("triggered")],
+                        "note": ("指數09:25資料缺失，弱勢開高改多不觸發"
+                                 if index_pct is None else None)}}
     return sim, quotes
 
 
@@ -1107,6 +1259,7 @@ def stale_sim(sim_day, screen_date, expected):
             "message": f"舊清單・不模擬：模擬日 {sim_day} 應使用前一交易日 "
                        f"{expected} 的清單，目前清單基準日 "
                        f"{screen_date or '不明'}，不顯示損益。",
+            "weakGate": None,
             "listRows": [], "rows": [], "traded": 0, "wins": 0,
             "losses": 0, "winRate": None, "pnl": 0, "failed": 0,
             "filtered": [], "filteredCount": 0}
@@ -1346,7 +1499,7 @@ def main():
                 f"（{len(latest_rows)} 檔，給下一交易日）；模擬 {sim_day} "
                 f"用前一交易日 {basis} 清單"
                 f"（{len(sim.get('listRows') or [])} 檔），撐壓只用基準日"
-                "以前日K、±8%內，v4＋前高前收補位・停利2.5%・每筆額度30萬・進場09:25–10:30，做多支撐距-5%<距離≤-3%。舊清單不模擬。",
+                "以前日K、±8%內，v4＋前高前收補位・弱勢開高改多（反彈確認）・停利2.5%・每筆額度30萬・進場09:25–10:30，做多支撐距-5%<距離≤-3%。舊清單不模擬。",
         "rows": latest_rows,
         "updatedAt": now.isoformat(timespec="seconds"),
         "preopen": preopen, "trend": trend, "quotes": quotes,
