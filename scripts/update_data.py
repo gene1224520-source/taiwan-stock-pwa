@@ -22,26 +22,15 @@ historySims 保存近一個月所有交易日日期模擬（只讀試算，一�
 （不用 1分鐘K meta 的 chartPreviousClose，清晨跑會抓到錯誤昨收），
 抓不到 pct 寫 null。訊號抓不到寫 null 不計分。這是定時快照，不是即時行情。
 
-v4＋前高前收補位・弱勢開高改多（反彈確認）・停利2.5%・每筆額度30萬・
-進場09:25–10:30（2026-12-28 同步交易指揮艙正式版，12/28 生效、
-此前正式歷史不回算）：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、
+v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・停利2.5%・每筆額度30萬・
+進場09:25–10:30；2026-12-30起試行C：前高補位壓力不做空（只準備提醒）：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、
 恰-3%可做），區間外觸碰被擋、不消耗額度。撐壓第三層補位：大量K與
 多次碰觸仍缺壓力時，用基準日最高價（須>基準收盤且≤+8%）標「前高補位」；
 缺支撐時用基準日前一交易日收盤（須<基準收盤且≥-8%）標「前收補位」；
 缺邊才補、已有不動。v4 武裝：開高越壓力不空，須先有整根 1 分K 完全在
 壓力下方、再往上觸碰才做空；開低破支撐對稱，須整根完全在支撐上方再
-往下觸碰才做多；09:25 前觸碰不算。弱勢開高改多（反彈確認）：加權指數
-09:25 跌幅≤-1%（Yahoo ^TWII 1分K、延遲約20分，即時判定未證明），且
-個股 09:00–09:25 前最高>壓力×1.03 → 當日不空、壓力轉支撐；flip 做多
-兩條路先到先進：(1) 原路整根站上壓力武裝、跌回觸碰壓力且通過原 VWAP
-做多過濾（距離≤0.5%＋VWAP上升），壓力價進場、出場同現行（停利2.5%/
-碰VWAP取較優、停損2%）；(2) 反彈確認路觸碰後先跌破壓力1%（整根低點
-<壓力×0.99）失效不進，未失效且反彈站回壓力×1.006（+0.6%）才做多，
-出場碰 max(VWAP, 進場×1.01) 停利、停損仍2%。指數或個股資料缺失不觸發
-並標明。21天回測（2026-11-25–12-23、每筆30萬）：前版（弱勢開高改多、
-無反彈確認）28筆23贏5輸、勝率82.1%、+NT$121,793；新版（反彈確認）
-29筆24贏5輸、勝率82.8%、+NT$123,438；flip 歷史樣本僅3筆，證據薄。
-日期模擬以新版重算並標 strategyVersion=v4-prevfill-weakflip-rebound-300k
+往下觸碰才做多；09:25 前觸碰不算。弱勢開高改多（碰兩次不破）：加權指數09:25跌幅≤-1%（Yahoo ^TWII 1分K、延遲約20分）且個股09:00–09:25前最高>壓力×1.03→當日不空、壓力轉支撐；第一次回碰先判原VWAP做多路，被擋後須整根離開壓力上方且不破壓力-1%，第二次回碰以壓力價做多；出場停利2.5%/碰VWAP取較優、停損2%。進出場價對齊台股跳動單位。試行C自2026-12-30起：前高補位壓力不做空。
+日期模擬以新版重算並標 strategyVersion=v4-prevfill-weakflip-touchtwice-trialC-300k
 （每筆額度30萬：張數=max(1,floor(300000/(進場價*1000)))，50元6張、
 150元2張、150元以上1張，同日多筆疊加），歷史正式結算不在此回算，
 日期模擬損益為30萬口徑試算。
@@ -58,7 +47,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data.json")
 TPE = timezone(timedelta(hours=8))
 FEE, TAX = 0.000285, 0.0015  # 群益2折、當沖證交稅0.15%
-STRATEGY_VERSION = "v4-prevfill-weakflip-rebound-300k"  # v4＋前高前收補位・弱勢開高改多（反彈確認）・停利2.5%・每筆額度30萬・進場09:25–10:30
+STRATEGY_VERSION = "v4-prevfill-weakflip-touchtwice-trialC-300k"  # v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・試行C前高補位不做空・停利2.5%・每筆30萬・09:25–10:30
+TRIAL_C_FROM = "2026-12-30"  # 試行C生效日：前高補位壓力不做空
 CAPITAL_PER_TRADE = 300_000  # 每筆額度30萬（2026-12-24採用，正式自2026-12-28）
 
 
@@ -672,6 +662,24 @@ def lots_for(entry):
     return max(1, int(CAPITAL_PER_TRADE // (entry * 1000)))
 
 
+def tick_size(price):
+    if price < 10: return 0.01
+    if price < 50: return 0.05
+    if price < 100: return 0.1
+    if price < 500: return 0.5
+    if price < 1000: return 1.0
+    return 5.0
+
+
+def align_tick(price, direction):
+    """direction=up/down；以 Decimal 避免浮點誤差。"""
+    from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+    tick = Decimal(str(tick_size(price)))
+    q = (Decimal(str(price)) / tick).to_integral_value(
+        rounding=ROUND_CEILING if direction == "up" else ROUND_FLOOR)
+    return float(q * tick)
+
+
 def pnl(direction, entry, exit_, lots=None):
     lots = lots_for(entry) if lots is None else lots
     gross = (exit_ - entry if direction == "long" else entry - exit_) * 1000 * lots
@@ -809,7 +817,7 @@ def twii_pct_0925(day):
     return pct
 
 
-def judge(row, bars, index_pct_0925=None):
+def judge(row, bars, index_pct_0925=None, sim_day=None):
     """09:25-10:30觸撐做多/觸壓做空；停利2.5%與均線賺較多；停損2%；收盤平倉。
 
     均線方向過濾見 vwap_filter。被擋觸碰記錄於 filtered、不消耗當日
@@ -818,17 +826,11 @@ def judge(row, bars, index_pct_0925=None):
     開高越壓力（整根在壓力上方）不空、跌回觸碰也不空，須先整根
     跌回壓力下方再往上觸碰；做多對稱（整根完全在支撐上方 l>支撐
     才武裝）。09:25 前觸碰不算並解除武裝。
-    弱勢開高改多（反彈確認，index_pct_0925 為指數09:25跌幅%）：
-    觸發（見 weak_flip_trigger）當日不空、壓力轉支撐，flip 做多兩條
-    路先到先進——(1) 原路：整根站上壓力武裝（l>壓力）、跌回觸碰壓力
-    且通過原 VWAP 做多過濾，壓力價進場、出場同現行；(2) 反彈確認路：
-    觸碰後若先跌破壓力1%（整根低點<壓力×0.99）失效不進，未失效且
-    反彈 h≥壓力×1.006 以壓力×1.006 做多，出場碰 max(VWAP, 進場×1.01)
-    停利、停損仍2%。支撐做多路保留（先到先進）；觸發後做空整日封鎖。
+    弱勢開高改多（碰兩次不破）：觸發當日不空、壓力轉支撐；第一次回碰判原VWAP做多路，被擋後須整根低點>壓力離開、途中不破壓力×0.99，第二次回碰以壓力價做多，出場同現行。試行C（sim_day>=2026-12-30）：前高補位壓力不做空。
     回傳 (trade 或 None, filtered 明細 list)。
     """
     armed_l = armed_s = armed_f = False
-    flip_touched = flip_dead = False
+    flip_touched = flip_dead = flip_left = False
     trade = None
     filtered = []
     cum_pv = cum_v = 0.0
@@ -866,15 +868,17 @@ def judge(row, bars, index_pct_0925=None):
             if flip and res:
                 touch = armed_f and b["l"] <= res <= b["h"]
                 if flip_touched and b["l"] < res * 0.99:
-                    flip_dead = True  # 跌破壓力1%：反彈確認失效不進
+                    flip_dead = True  # 破壓力-1%：碰兩次路失效（同根優先失效）
+                elif flip_touched and not flip_left and b["l"] > res:
+                    flip_left = True  # 第一次被擋後整根離開壓力上方
                 if touch and not flip_touched:
                     flip_touched = True
                     vw_, vw10_ = vwap[b["t"]], _vwap_10m_ago(vwap, b["t"])
                     ok_, _ = vwap_filter("long", res, vw_, vw10_)
                     if ok_:
-                        cand = ("long", res, "flip")  # 原路：壓力價做多
-                elif flip_touched and not flip_dead and b["h"] >= res * 1.006:
-                    cand = ("long", round(res * 1.006, 2), "flip-rebound")
+                        cand = ("long", res, "flip")
+                elif touch and flip_left and not flip_dead:
+                    cand = ("long", res, "flip-touch-twice")
             if cand is None and sup and armed_l and b["l"] <= sup <= b["h"]:
                 cand = ("long", sup, "support")
             elif cand is None and res and armed_s and not flip \
@@ -882,9 +886,13 @@ def judge(row, bars, index_pct_0925=None):
                 cand = ("short", res, "resistance")
             if cand:
                 direction, entry, src = cand
+                entry = align_tick(entry, "up" if direction == "long" else "down")
                 vw, vw10 = vwap[b["t"]], _vwap_10m_ago(vwap, b["t"])
-                if src in ("flip", "flip-rebound"):
-                    ok, reason = True, None  # flip 過濾已在觸碰當下判（原路）/反彈確認取代
+                if src in ("flip", "flip-touch-twice"):
+                    ok, reason = True, None
+                elif (direction == "short" and sim_day and sim_day >= TRIAL_C_FROM
+                      and (row.get("resistanceMeta") or {}).get("source") in ("prev_high", "prevHigh")):
+                    ok, reason = False, "前高補位壓力，試行C不做空（只準備提醒）"
                 elif direction == "long" and base:
                     dist = round((entry - base) / base, 10)
                     if not (-0.05 < dist <= -0.03):
@@ -916,34 +924,23 @@ def judge(row, bars, index_pct_0925=None):
         if trade and b["t"] > trade["entryTime"]:
             e, vw = trade["entry"], vwap[b["t"]]
             if trade["dir"] == "long":
-                sl = e * 0.98
-                if trade.get("src") == "flip-rebound":
-                    # 反彈確認出場不貪2.5%：碰 max(VWAP, 進場×1.01) 停利
-                    target = max(vw, e * 1.01)
-                    if b["h"] >= target:
-                        trade.update(
-                            exit=round(target, 2), exitTime=b["t"],
-                            reason=("碰均價線停利（反彈確認）" if vw > e * 1.01
-                                    else "+1%停利（反彈確認）"))
-                    elif b["l"] <= sl:
-                        trade.update(exit=round(sl, 2), exitTime=b["t"],
-                                     reason="虧損2%停損")
-                else:
-                    tp = e * 1.025
-                    target = max(tp, vw if vw > e else tp)
-                    if b["h"] >= target:
-                        trade.update(exit=round(target, 2), exitTime=b["t"],
-                                     reason="獲利2.5%出場" if target == tp else "碰均價線停利")
-                    elif b["l"] <= sl:
-                        trade.update(exit=round(sl, 2), exitTime=b["t"], reason="虧損2%停損")
+                sl = align_tick(e * 0.98, "down")
+                tp = align_tick(e * 1.025, "up")
+                target = max(tp, align_tick(vw, "up") if vw > e else tp)
+                if b["h"] >= target:
+                    trade.update(exit=target, exitTime=b["t"],
+                                 reason="獲利2.5%出場" if target == tp else "碰均價線停利")
+                elif b["l"] <= sl:
+                    trade.update(exit=sl, exitTime=b["t"], reason="虧損2%停損")
             else:
-                tp, sl = e * 0.975, e * 1.02
-                target = min(tp, vw if vw < e else tp)
+                tp = align_tick(e * 0.975, "down")
+                sl = align_tick(e * 1.02, "up")
+                target = min(tp, align_tick(vw, "down") if vw < e else tp)
                 if b["l"] <= target:
-                    trade.update(exit=round(target, 2), exitTime=b["t"],
+                    trade.update(exit=target, exitTime=b["t"],
                                  reason="獲利2.5%出場" if target == tp else "碰均價線停利")
                 elif b["h"] >= sl:
-                    trade.update(exit=round(sl, 2), exitTime=b["t"], reason="虧損2%停損")
+                    trade.update(exit=sl, exitTime=b["t"], reason="虧損2%停損")
             if "exit" in trade:
                 trade["pnl"] = pnl(trade["dir"], e, trade["exit"], trade.get("lots"))
                 return trade, filtered
@@ -1213,7 +1210,7 @@ def simulate_day(sim_day, basis, rows):
                 raise ValueError("no 1m bars")
             quotes[row["code"]] = {"price": bars[-1]["c"],
                                    "time": bars[-1]["t"], "date": sim_day}
-            trade, filtered = judge(row, bars, index_pct)
+            trade, filtered = judge(row, bars, index_pct, sim_day)
             sim_row = {"code": row["code"], "name": row["name"],
                        "trade": trade, "filtered": filtered,
                        "filteredCount": len(filtered),
@@ -1499,7 +1496,7 @@ def main():
                 f"（{len(latest_rows)} 檔，給下一交易日）；模擬 {sim_day} "
                 f"用前一交易日 {basis} 清單"
                 f"（{len(sim.get('listRows') or [])} 檔），撐壓只用基準日"
-                "以前日K、±8%內，v4＋前高前收補位・弱勢開高改多（反彈確認）・停利2.5%・每筆額度30萬・進場09:25–10:30，做多支撐距-5%<距離≤-3%。舊清單不模擬。",
+                "以前日K、±8%內，v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・試行C前高補位不做空・停利2.5%・每筆額度30萬・進場09:25–10:30，做多支撐距-5%<距離≤-3%。舊清單不模擬。",
         "rows": latest_rows,
         "updatedAt": now.isoformat(timespec="seconds"),
         "preopen": preopen, "trend": trend, "quotes": quotes,
