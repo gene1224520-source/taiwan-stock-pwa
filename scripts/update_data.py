@@ -308,6 +308,31 @@ def sr_in_band(level, anchor):
     return dist <= SR_MAX + 1e-9
 
 
+def _tick_candidates(anchor):
+    """基準價 ±8% 內的台股跳動價網格（與交易指揮艙多次碰觸口徑一致）。
+
+    多次碰觸候選不能只用日K實際高/低/收價：同一碰觸區間內較近基準、
+    同樣被多日碰到的跳動價（例佳能壓力63.9、支撐58.9）也要能被選中，
+    否則 PWA 會選到較遠的64.0/58.7，與指揮艙正式清單不一致。
+    """
+    from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+    lo, hi = anchor * (1 - SR_MAX), anchor * (1 + SR_MAX)
+    out = set()
+    price = lo
+    while price <= hi:
+        tick = 0.01 if price < 10 else 0.05 if price < 50 else \
+            0.1 if price < 100 else 0.5 if price < 500 else \
+            1.0 if price < 1000 else 5.0
+        q = (Decimal(str(price)) / Decimal(str(tick))).to_integral_value(
+            rounding=ROUND_CEILING)
+        lv = float(q * Decimal(str(tick)))
+        if lv > hi:
+            break
+        out.add(round(lv, 2))
+        price = lv + tick / 2
+    return out
+
+
 def compute_sr(bars):
     """以最新收盤為基準重算撐壓/MA/今日量。
 
@@ -342,7 +367,7 @@ def compute_sr(bars):
     if len(levels) < 2:  # 多次碰觸補缺席側（近30日不含基準日，與空間口徑一致）
         w = bars[-31:-1] if len(bars) > 31 else bars[:-1]
         prices = sorted({b["h"] for b in w} | {b["l"] for b in w}
-                        | {b["c"] for b in w})
+                        | {b["c"] for b in w} | _tick_candidates(anchor))
         avg_vol = (sum(b["v"] for b in w) / len(w)) if w else 0
         for side in ("resistance", "support"):
             if side in levels:
@@ -904,10 +929,19 @@ def judge(row, bars, index_pct_0925=None, sim_day=None):
                     ok, reason = vwap_filter(direction, entry, vw, vw10)
                 if ok:
                     lots = lots_for(entry)
+                    if direction == "long":
+                        tp = align_tick(entry * 1.025, "up")
+                        sl = align_tick(entry * 0.98, "down")
+                    else:
+                        tp = align_tick(entry * 0.975, "down")
+                        sl = align_tick(entry * 1.02, "up")
                     trade = {"dir": direction, "entry": entry,
                              "entryTime": b["t"], "lots": lots,
                              "invested": round(entry * 1000 * lots),
-                             "src": src}
+                             "src": src, "takeProfit": tp, "stopLoss": sl,
+                             "afterEntryLow": None, "afterEntryHigh": None,
+                             "vwapAfterEntryMin": None,
+                             "vwapAfterEntryMax": None}
                 else:
                     filtered.append({
                         "time": b["t"], "dir": direction,
@@ -923,6 +957,18 @@ def judge(row, bars, index_pct_0925=None, sim_day=None):
                 continue
         if trade and b["t"] > trade["entryTime"]:
             e, vw = trade["entry"], vwap[b["t"]]
+            trade["afterEntryLow"] = round(b["l"], 2) if \
+                trade.get("afterEntryLow") is None else \
+                min(trade["afterEntryLow"], round(b["l"], 2))
+            trade["afterEntryHigh"] = round(b["h"], 2) if \
+                trade.get("afterEntryHigh") is None else \
+                max(trade["afterEntryHigh"], round(b["h"], 2))
+            trade["vwapAfterEntryMin"] = round(vw, 2) if \
+                trade.get("vwapAfterEntryMin") is None else \
+                min(trade["vwapAfterEntryMin"], round(vw, 2))
+            trade["vwapAfterEntryMax"] = round(vw, 2) if \
+                trade.get("vwapAfterEntryMax") is None else \
+                max(trade["vwapAfterEntryMax"], round(vw, 2))
             if trade["dir"] == "long":
                 sl = align_tick(e * 0.98, "down")
                 tp = align_tick(e * 1.025, "up")

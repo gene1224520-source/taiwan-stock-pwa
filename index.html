@@ -619,7 +619,7 @@ function render(){
   `<div class="tile"><div class="t-label">觸發</div><div class="t-value">${sim.traded} 筆</div></div>`+
   `<div class="tile"><div class="t-label">清單基準日（前一交易日）</div><div class="t-value" style="font-size:15px">${simBasis}・${listRows.length} 檔</div></div>`;
  $('#simFoot').textContent=
-  `${sim.failed?`${sim.failed} 檔抓不到未判定・`:''}模擬日 ${sim.date}・清單基準日 ${simBasis}（前一交易日）・撐壓只用基準日以前日K、±8%內・v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・試行C前高補位不做空・停利2.5%・每筆額度30萬・進場09:25–10:30・做多支撐距-5%<距離≤-3%${sim.strategyVersion&&sim.strategyVersion.includes('touchtwice')?'':'・目前資料為舊版口徑（'+(sim.strategyVersion||'無版本')+'），待後台下次更新以碰兩次不破＋試行C新版重算'}${weakNote(sim)}${upd?`・資料更新 ${upd}（台北時間）`:''}・後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲），近一個月所有交易日日期模擬由後台一次補齊。下一交易日清單基準 ${D.screenDate||'—'}・${(D.rows||[]).length} 檔另在選股清單頁。「重新讀取」只是重讀後台最新一份。`;
+  `${sim.failed?`${sim.failed} 檔抓不到未判定・`:''}模擬日 ${sim.date}・清單基準日 ${simBasis}（前一交易日）・撐壓只用基準日以前日K、±8%內・v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・試行C前高補位不做空・停利2.5%・每筆額度30萬・進場09:25–10:30・做多支撐距-5%<距離≤-3%${sim.strategyVersion&&sim.strategyVersion.includes('touchtwice')?'':'・目前資料為舊版口徑（'+(sim.strategyVersion||'無版本')+'），待後台下次更新以碰兩次不破＋試行C新版重算'}${weakNote(sim)}${upd?`・資料更新 ${upd}（台北時間）`:''}・後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲），近一個月所有交易日日期模擬由後台一次補齊。下一交易日清單基準 ${D.screenDate||'—'}・${(D.rows||[]).length} 檔另在選股清單頁。PWA撐壓為後台獨立重算，可能與交易指揮艙差1個跳動單位；正式結算以交易指揮艙為準。「重新讀取」只是重讀後台最新一份。`;
  const byCode={};(sim.rows||[]).forEach(x=>byCode[x.code]=x);
  $('#simList').innerHTML=listRows.map(r=>{
   const x=byCode[r.code]||{};const t=x.trade;
@@ -628,9 +628,15 @@ function render(){
   const fNote=(x.filteredCount?`・v4/均線過濾被擋 ${x.filteredCount} 次`:'')+(x.weakFlip&&x.weakFlip.triggered?'・弱勢開高改多觸發（不空、壓力轉支撐）':'');
   const srcLabel=m=>m&&m.source==='prev_high'?'（前高補位）':m&&m.source==='prev_close'?'（前收補位）':'';
   const srNote=`支撐 ${r.support!=null?fmt(r.support)+srcLabel(r.supportMeta):'沒有'}・壓力 ${r.resistance!=null?fmt(r.resistance)+srcLabel(r.resistanceMeta):'沒有'}`;
+  const tickOf=p=>p<10?0.01:p<50?0.05:p<100?0.1:p<500?0.5:p<1000?1:5;
+  const align=(p,up)=>{const t=tickOf(p);return Math.round((up?Math.ceil(p/t-1e-9):Math.floor(p/t+1e-9))*t*100)/100};
+  const tp=t?(t.takeProfit!=null?t.takeProfit:align(t.entry*(t.dir==='long'?1.025:0.975),t.dir==='long')):null;
+  const sl=t?(t.stopLoss!=null?t.stopLoss:align(t.entry*(t.dir==='long'?0.98:1.02),t.dir!=='long')):null;
+  const exitNote=t?`<br>停利目標 ${fmt(tp)}（2.5%／碰均價線取較優）・停損 ${fmt(sl)}${t.afterEntryLow!=null?`・進場後最低 ${fmt(t.afterEntryLow)}／最高 ${fmt(t.afterEntryHigh)}`:''}${t.dir==='short'&&t.vwapAfterEntryMin!=null?`・均價線最低 ${fmt(t.vwapAfterEntryMin)}`:''}${t.dir==='long'&&t.vwapAfterEntryMax!=null?`・均價線最高 ${fmt(t.vwapAfterEntryMax)}`:''}`:'';
+  const oldNote=(sim.strategyVersion&&sim.strategyVersion.includes('touchtwice'))?'':'<br><span style="color:#ffb300">舊版 data.json 口徑，待後台重算；正式結算以交易指揮艙為準</span>';
   return `<div class="stock"><div class="stock-head">
    <div><span class="stock-name">${r.name}</span> <span class="stock-code">${r.code}</span>
-   <div class="trade-desc">${desc}${fNote}<br>${srNote}</div></div>
+   <div class="trade-desc">${desc}${fNote}<br>${srNote}${exitNote}${oldNote}</div></div>
    ${t?`<div class="stock-price ${t.pnl>=0?'up':'down'}">${t.pnl>=0?'+':''}${t.pnl.toLocaleString()}<span style="font-size:14px"> 元</span></div>`:''}
    </div>${jchartHtml(r,x)}</div>`}).join('');
 }
