@@ -78,6 +78,9 @@ details p{color:var(--muted);font-size:14px;line-height:1.7;margin:12px 2px 0}
 .summary-label{color:var(--cyan);font-size:15px;font-weight:700;letter-spacing:.06em}
 .summary-big{font-size:clamp(40px,7vw,60px);font-weight:900;line-height:1.15;margin-top:4px;font-family:ui-monospace,Menlo,Consolas,monospace;text-shadow:0 0 16px rgba(0,229,255,.4)}
 .list-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.sim-hidden{grid-column:1/-1;border:1px solid rgba(0,229,255,.35);background:rgba(10,10,26,.72);padding:14px 16px}
+.sim-hidden summary{cursor:pointer;color:var(--cyan);font-weight:800;min-height:44px;display:flex;align-items:center}
+.sim-hidden-grid{margin-top:14px}
 .stock{background:linear-gradient(160deg,rgba(18,18,43,.96),rgba(10,10,26,.96));border:1px solid rgba(0,229,255,.25);border-radius:14px;box-shadow:var(--shadow);padding:18px 20px;min-width:0}
 .stock-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .stock-name{font-size:20px;font-weight:800}
@@ -621,7 +624,7 @@ function render(){
  $('#simFoot').textContent=
   `${sim.failed?`${sim.failed} 檔抓不到未判定・`:''}模擬日 ${sim.date}・清單基準日 ${simBasis}（前一交易日）・撐壓只用基準日以前日K、±8%內・v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・試行C前高補位不做空・停利2.5%・每筆額度30萬・進場09:25–10:30・做多支撐距-5%<距離≤-3%${sim.strategyVersion&&sim.strategyVersion.includes('touchtwice')?'':'・目前資料為舊版口徑（'+(sim.strategyVersion||'無版本')+'），待後台下次更新以碰兩次不破＋試行C新版重算'}${weakNote(sim)}${upd?`・資料更新 ${upd}（台北時間）`:''}・後台定時更新：交易日 08:40／09:30／10:30／13:35／15:20（可能延遲），近一個月所有交易日日期模擬由後台一次補齊。下一交易日清單基準 ${D.screenDate||'—'}・${(D.rows||[]).length} 檔另在選股清單頁。PWA撐壓為後台獨立重算，可能與交易指揮艙差1個跳動單位；正式結算以交易指揮艙為準。「重新讀取」只是重讀後台最新一份。`;
  const byCode={};(sim.rows||[]).forEach(x=>byCode[x.code]=x);
- $('#simList').innerHTML=listRows.map(r=>{
+ const simCards=listRows.map(r=>{
   const x=byCode[r.code]||{};const t=x.trade;
   const desc=x.error?'分時資料抓不到，未判定':
    t?`${t.dir==='long'?'做多':'做空'}${t.src==='flip-touch-twice'?'（弱勢碰兩次不破）':t.src==='flip'?'（弱勢壓力轉支撐）':''} ${t.entryTime} @${fmt(t.entry)} → ${t.exitTime} @${fmt(t.exit)}（${t.reason}）${t.lots?`・${t.lots} 張・投入約 ${Number(t.invested||t.entry*1000*t.lots).toLocaleString()} 元`:'・舊資料（無張數紀錄）'}`:'未觸發';
@@ -638,7 +641,11 @@ function render(){
    <div><span class="stock-name">${r.name}</span> <span class="stock-code">${r.code}</span>
    <div class="trade-desc">${desc}${fNote}<br>${srNote}${exitNote}${oldNote}</div></div>
    ${t?`<div class="stock-price ${t.pnl>=0?'up':'down'}">${t.pnl>=0?'+':''}${t.pnl.toLocaleString()}<span style="font-size:14px"> 元</span></div>`:''}
-   </div>${jchartHtml(r,x)}</div>`}).join('');
+   </div>${jchartHtml(r,x)}</div>`});
+ const enteredCards=simCards.filter((_,i)=>byCode[listRows[i].code]&&byCode[listRows[i].code].trade);
+ const hiddenCards=simCards.filter((_,i)=>!(byCode[listRows[i].code]&&byCode[listRows[i].code].trade));
+ $('#simList').innerHTML=(enteredCards.length?enteredCards.join(''):'<div class="stock muted">尚無成功進場</div>')
+  +(hiddenCards.length?`<details class="sim-hidden"><summary>查看未進場／等待／被過濾 ${hiddenCards.length} 檔</summary><div class="list-grid sim-hidden-grid">${hiddenCards.join('')}</div></details>`:'');
 }
 function simValid(sim){
  if(!sim||!sim.date||sim.status==='not_started'||sim.status==='stale_list')return false;
