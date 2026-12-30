@@ -1,0 +1,126 @@
+{
+ "screenDate": "2026-12-29",
+ "tradeDate": "2026-12-30",
+ "source": "交易指揮艙正式清單（two-stage-alerts today.json）",
+ "levels": {
+  "2471": {
+   "name": "資通",
+   "support": 84.9,
+   "supportSource": "touch",
+   "resistance": 93.2,
+   "resistanceSource": "touch"
+  },
+  "4540": {
+   "name": "全球傳動",
+   "support": 71.9,
+   "supportSource": "volume",
+   "resistance": 78.5,
+   "resistanceSource": "prev_high"
+  },
+  "7765": {
+   "name": "中華資安",
+   "support": 675,
+   "supportSource": "touch",
+   "resistance": null,
+   "resistanceSource": null
+  },
+  "6416": {
+   "name": "瑞祺電通",
+   "support": 194.5,
+   "supportSource": "volume",
+   "resistance": null,
+   "resistanceSource": null
+  },
+  "6690": {
+   "name": "安碁資訊",
+   "support": 364.75,
+   "supportSource": "touch",
+   "resistance": 376,
+   "resistanceSource": "volume"
+  },
+  "2464": {
+   "name": "盟立",
+   "support": 195.5,
+   "supportSource": "volume",
+   "resistance": 208.5,
+   "resistanceSource": "touch"
+  },
+  "6245": {
+   "name": "立端",
+   "support": 160,
+   "supportSource": "volume",
+   "resistance": 170,
+   "resistanceSource": "prev_high"
+  },
+  "6199": {
+   "name": "天品",
+   "support": 187.5,
+   "supportSource": "volume",
+   "resistance": 192.5,
+   "resistanceSource": "prev_high"
+  },
+  "5388": {
+   "name": "中磊",
+   "support": 112.5,
+   "supportSource": "volume",
+   "resistance": 113.5,
+   "resistanceSource": "prev_high"
+  },
+  "8050": {
+   "name": "廣積",
+   "support": 73.5,
+   "supportSource": "volume",
+   "resistance": 79.5,
+   "resistanceSource": "prev_high"
+  },
+  "2359": {
+   "name": "所羅門",
+   "support": 122.5,
+   "supportSource": "volume",
+   "resistance": 127,
+   "resistanceSource": "prev_high"
+  },
+  "5490": {
+   "name": "同亨",
+   "support": 51.6,
+   "supportSource": "touch",
+   "resistance": 52.5,
+   "resistanceSource": "touch"
+  },
+  "2374": {
+   "name": "佳能",
+   "support": 63.8,
+   "supportSource": "volume",
+   "resistance": 66.1,
+   "resistanceSource": "prev_high"
+  },
+  "4576": {
+   "name": "大銀微系統",
+   "support": 288,
+   "supportSource": "touch",
+   "resistance": 311,
+   "resistanceSource": "volume"
+  },
+  "8234": {
+   "name": "新漢",
+   "support": 83,
+   "supportSource": "volume",
+   "resistance": 84.8,
+   "resistanceSource": "touch"
+  },
+  "3704": {
+   "name": "合勤控",
+   "support": 55.9,
+   "supportSource": "volume",
+   "resistance": 57.6,
+   "resistanceSource": "touch"
+  },
+  "2316": {
+   "name": "楠梓電",
+   "support": 146,
+   "supportSource": "volume",
+   "resistance": 157.5,
+   "resistanceSource": "volume"
+  }
+ }
+}

@@ -23,14 +23,14 @@ historySims 保存近一個月所有交易日日期模擬（只讀試算，一�
 抓不到 pct 寫 null。訊號抓不到寫 null 不計分。這是定時快照，不是即時行情。
 
 v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・停利2.5%・每筆額度30萬・
-進場09:25–10:30；2026-12-30起試行C：前高補位壓力不做空（只準備提醒）：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、
+進場09:25–10:30；2026-12-30起試行C2：前高補位壓力做空貼均價線（低於均價線<0.5%）才擋，≥0.5%放行：做多只做支撐距基準收盤 -5%<距離<=-3%（恰-5%不做、
 恰-3%可做），區間外觸碰被擋、不消耗額度。撐壓第三層補位：大量K與
 多次碰觸仍缺壓力時，用基準日最高價（須>基準收盤且≤+8%）標「前高補位」；
 缺支撐時用基準日前一交易日收盤（須<基準收盤且≥-8%）標「前收補位」；
 缺邊才補、已有不動。v4 武裝：開高越壓力不空，須先有整根 1 分K 完全在
 壓力下方、再往上觸碰才做空；開低破支撐對稱，須整根完全在支撐上方再
-往下觸碰才做多；09:25 前觸碰不算。弱勢開高改多（碰兩次不破）：加權指數09:25跌幅≤-1%（Yahoo ^TWII 1分K、延遲約20分）且個股09:00–09:25前最高>壓力×1.03→當日不空、壓力轉支撐；第一次回碰先判原VWAP做多路，被擋後須整根離開壓力上方且不破壓力-1%，第二次回碰以壓力價做多；出場停利2.5%/碰VWAP取較優、停損2%。進出場價對齊台股跳動單位。試行C自2026-12-30起：前高補位壓力不做空。
-日期模擬以新版重算並標 strategyVersion=v4-prevfill-weakflip-touchtwice-trialC-300k
+往下觸碰才做多；09:25 前觸碰不算。弱勢開高改多（碰兩次不破）：加權指數09:25跌幅≤-1%（Yahoo ^TWII 1分K、延遲約20分）且個股09:00–09:25前最高>壓力×1.03→當日不空、壓力轉支撐；第一次回碰先判原VWAP做多路，被擋後須整根離開壓力上方且不破壓力-1%，第二次回碰以壓力價做多；出場停利2.5%/碰VWAP取較優、停損2%。進出場價對齊台股跳動單位。試行C2自2026-12-30起（今日回算，取代試行C）：前高補位壓力做空僅在進場價低於均價線不到0.5%時擋下。
+日期模擬以新版重算並標 strategyVersion=v4-prevfill-weakflip-touchtwice-trialC2-300k
 （每筆額度30萬：張數=max(1,floor(300000/(進場價*1000)))，50元6張、
 150元2張、150元以上1張，同日多筆疊加），歷史正式結算不在此回算，
 日期模擬損益為30萬口徑試算。
@@ -47,8 +47,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data.json")
 TPE = timezone(timedelta(hours=8))
 FEE, TAX = 0.000285, 0.0015  # 群益2折、當沖證交稅0.15%
-STRATEGY_VERSION = "v4-prevfill-weakflip-touchtwice-trialC-300k"  # v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・試行C前高補位不做空・停利2.5%・每筆30萬・09:25–10:30
-TRIAL_C_FROM = "2026-12-30"  # 試行C生效日：前高補位壓力不做空
+STRATEGY_VERSION = "v4-prevfill-weakflip-touchtwice-trialC2-300k"  # v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・試行C2貼均價線才擋・停利2.5%・每筆30萬・09:25–10:30
+TRIAL_C2_FROM = "2026-12-30"  # 試行C2生效日（今日回算）：前高補位做空貼均價線<0.5%才擋
 CAPITAL_PER_TRADE = 300_000  # 每筆額度30萬（2026-12-24採用，正式自2026-12-28）
 
 
@@ -446,6 +446,43 @@ def industry_map():
     return out
 
 
+CANONICAL_LEVELS_PATH = os.path.join(ROOT, "canonical_levels.json")
+
+
+def canonical_levels():
+    """交易指揮艙正式清單撐壓（逐檔對齊用）；檔案缺失回空 dict。
+
+    後台獨立重算的多次碰觸口徑與指揮艙可能差數個跳動單位、甚至來源不同
+    （例 6199 天品壓力指揮艙 192.5 前高補位 vs 後台 191.5 多次碰觸），
+    會 invent 出指揮艙沒有的進場。故 screenDate 吻合時以指揮艙撐壓覆寫，
+    不吻合不套用（不拿舊清單撐壓套新清單）。
+    """
+    try:
+        with open(CANONICAL_LEVELS_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def apply_canonical_levels(rows, screen_date):
+    canon = canonical_levels()
+    if not canon or canon.get("screenDate") != screen_date:
+        return 0
+    levels = canon.get("levels") or {}
+    n = 0
+    for row in rows:
+        lv = levels.get(row.get("code"))
+        if not lv:
+            continue
+        for side in ("support", "resistance"):
+            row[side] = lv.get(side)
+            src = lv.get(side + "Source")
+            row[side + "Meta"] = ({"source": src, "canonical": True}
+                                  if src else None)
+        n += 1
+    return n
+
+
 def enrich_rows(data):
     """重算每檔撐壓/MA/今日量/產業別；抓不到保留舊值，不換名單、不動基準價。"""
     industries = industry_map()
@@ -466,6 +503,8 @@ def enrich_rows(data):
         except Exception as e:
             print(f"{row['code']} daily/SR failed, keep old: {e}",
                   file=sys.stderr)
+    print(f"canonical levels applied: "
+          f"{apply_canonical_levels(data['rows'], data.get('screenDate'))}")
     print(f"rows enriched: {ok}/{len(data['rows'])}; "
           f"industry: {sum(1 for r in data['rows'] if r.get('industry'))}")
     return ok
@@ -851,7 +890,7 @@ def judge(row, bars, index_pct_0925=None, sim_day=None):
     開高越壓力（整根在壓力上方）不空、跌回觸碰也不空，須先整根
     跌回壓力下方再往上觸碰；做多對稱（整根完全在支撐上方 l>支撐
     才武裝）。09:25 前觸碰不算並解除武裝。
-    弱勢開高改多（碰兩次不破）：觸發當日不空、壓力轉支撐；第一次回碰判原VWAP做多路，被擋後須整根低點>壓力離開、途中不破壓力×0.99，第二次回碰以壓力價做多，出場同現行。試行C（sim_day>=2026-12-30）：前高補位壓力不做空。
+    弱勢開高改多（碰兩次不破）：觸發當日不空、壓力轉支撐；第一次回碰判原VWAP做多路，被擋後須整根低點>壓力離開、途中不破壓力×0.99，第二次回碰以壓力價做多，出場同現行。試行C2（sim_day>=2026-12-30）：前高補位壓力做空先過均價線過濾，進場價低於均價線<0.5%擋下、≥0.5%放行。
     回傳 (trade 或 None, filtered 明細 list)。
     """
     armed_l = armed_s = armed_f = False
@@ -915,9 +954,12 @@ def judge(row, bars, index_pct_0925=None, sim_day=None):
                 vw, vw10 = vwap[b["t"]], _vwap_10m_ago(vwap, b["t"])
                 if src in ("flip", "flip-touch-twice"):
                     ok, reason = True, None
-                elif (direction == "short" and sim_day and sim_day >= TRIAL_C_FROM
+                elif (direction == "short" and sim_day and sim_day >= TRIAL_C2_FROM
                       and (row.get("resistanceMeta") or {}).get("source") in ("prev_high", "prevHigh")):
-                    ok, reason = False, "前高補位壓力，試行C不做空（只準備提醒）"
+                    ok, reason = vwap_filter(direction, entry, vw, vw10)
+                    if ok and vw and (entry / vw - 1) > -0.005:
+                        ok, reason = False, (f"前高補位壓力貼均價線"
+                                             f"（{(entry / vw - 1) * 100:.2f}%），試行C2擋下")
                 elif direction == "long" and base:
                     dist = round((entry - base) / base, 10)
                     if not (-0.05 < dist <= -0.03):
@@ -1206,6 +1248,9 @@ def screen_as_of(basis):
         except Exception as e:
             print(f"screen {basis} {code} failed: {e}", file=sys.stderr)
     rows.sort(key=lambda r: -r["volRatioPct"])
+    applied = apply_canonical_levels(rows, basis)
+    if applied:
+        print(f"screen {basis}: canonical levels applied {applied}/{len(rows)}")
     print(f"screen {basis}: universe {len(universe)} cands {len(cands)} "
           f"rows {len(rows)}")
     return rows
@@ -1345,8 +1390,12 @@ def _history_reusable(h):
     舊 data.json 的歷史沒有 chart，沿用會讓日期模擬切過去沒圖，
     故缺圖視同缺漏、由 backfill 重算補齊（規則不變、只補顯示資料）。
     """
-    if not (h.get("status") == "ok"
-            and h.get("strategyVersion") == STRATEGY_VERSION
+    # C2 只影響 2026-12-30 起；此前日期的試行C版歷史結果與 C2 相同，可沿用免整月重算
+    version_ok = (h.get("strategyVersion") == STRATEGY_VERSION or
+                  (h.get("date", "") < TRIAL_C2_FROM and
+                   h.get("strategyVersion") ==
+                   "v4-prevfill-weakflip-touchtwice-trialC-300k"))
+    if not (h.get("status") == "ok" and version_ok
             and h.get("screenDate") == h.get("expectedScreenDate")):
         return False
     return all((not r.get("trade")) or r.get("chart")
@@ -1542,7 +1591,7 @@ def main():
                 f"（{len(latest_rows)} 檔，給下一交易日）；模擬 {sim_day} "
                 f"用前一交易日 {basis} 清單"
                 f"（{len(sim.get('listRows') or [])} 檔），撐壓只用基準日"
-                "以前日K、±8%內，v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・試行C前高補位不做空・停利2.5%・每筆額度30萬・進場09:25–10:30，做多支撐距-5%<距離≤-3%。舊清單不模擬。",
+                "以前日K、±8%內，v4＋前高前收補位・弱勢開高改多（碰兩次不破）・跳動對齊・試行C2貼均價線才擋・停利2.5%・每筆額度30萬・進場09:25–10:30，做多支撐距-5%<距離≤-3%。舊清單不模擬。",
         "rows": latest_rows,
         "updatedAt": now.isoformat(timespec="seconds"),
         "preopen": preopen, "trend": trend, "quotes": quotes,
